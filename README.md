@@ -1,7 +1,8 @@
 # University King & Queen Voting Management System
 
 A modular monolith for managing university King & Queen elections. This repository
-currently contains **Phase 1: project foundation & initial setup** only.
+currently contains the project foundation and the **Phase 2 database
+foundation**. Authentication and election features are not implemented.
 
 ## Structure
 
@@ -27,13 +28,16 @@ project-root/
 │       ├── app.ts     # App factory (importable by tests)
 │       └── server.ts  # HTTP server + graceful shutdown
 ├── docs/
-├── scripts/           # Repo tooling (concurrent dev runner)
-└── package.json       # npm workspaces root
+└── README.md
 ```
+
+The client and server are separate npm packages with their own lockfiles. This
+checkout has no root npm workspace manifest, so run package commands from the
+corresponding directory.
 
 ## Prerequisites
 
-- Node.js >= 20 (developed on Node 24)
+- Node.js >= 22.9 (uses Node's `--env-file-if-exists` option)
 - npm >= 10 (developed on npm 12)
 
 > **Note:** npm 12 blocks package install scripts by default. After
@@ -43,31 +47,24 @@ project-root/
 ## Getting started
 
 ```bash
-npm install                 # installs all workspaces
-
-# Optional: create env files from the examples
-copy server\.env.example server\.env      # Windows
-copy client\.env.example client\.env.local # Windows
-# (cp server/.env.example server/.env && cp client/.env.example client/.env.local on Unix)
-
-npm run dev                 # runs client + server concurrently
+cd client
+npm install
+npm run dev
 ```
 
-The client runs on <http://localhost:5173> (Vite) and the API on
-<http://localhost:4000> by default.
+In a second terminal:
 
-## Scripts
+```bash
+cd server
+npm install
+# Optional: copy .env.example to .env and configure DATABASE_URL for DB access
+npm run dev
+```
 
-| Script                                      | Description                            |
-| ------------------------------------------- | -------------------------------------- |
-| `npm run dev`                               | Run client and server concurrently     |
-| `npm run dev:client` / `npm run dev:server` | Run a single workspace                 |
-| `npm run build`                             | Production build for client and server |
-| `npm start`                                 | Start the built server (`server/dist`) |
-| `npm run lint`                              | ESLint across the repository           |
-| `npm run format`                            | Prettier format                        |
-| `npm run typecheck`                         | TypeScript checks for all workspaces   |
-| `npm test`                                  | Run tests (Vitest + Supertest)         |
+The client runs on <http://localhost:5173> and the API on
+<http://localhost:4000> by default. Client build and lint commands run from
+`client/`; server build, lint, typecheck, tests, and database commands run from
+`server/`.
 
 Each workspace also exposes its own `dev`, `build`, `typecheck`, and (server) `test`
 scripts.
@@ -75,10 +72,10 @@ scripts.
 ## Environment variables
 
 - `server/.env.example` — `NODE_ENV`, `PORT`, `CORS_ORIGINS` (comma-separated
-  allowlist of frontend origins). All have safe development defaults and are
-  validated with Zod at startup. `npm run dev` / `npm start` load `server/.env`
-  automatically via Node's `--env-file-if-exists` (optional — the server starts
-  fine without it).
+  allowlist), `DATABASE_URL`, and `DATABASE_POOL_MAX`. Core API settings have
+  development defaults. Database settings are validated when a database
+  connection or migration is requested. `npm run dev` / `npm start` load
+  `server/.env` automatically.
 - `client/.env.example` — `VITE_API_BASE_URL` (Vite convention; only `VITE_`
   prefixed variables reach the browser bundle). Vite loads `.env` /
   `.env.local` automatically.
@@ -99,8 +96,13 @@ Never commit real `.env` files; they are git-ignored.
 
 Errors share a consistent shape: `{ "success": false, "message": "..." }`.
 
+## Database
+
+The server uses Supabase PostgreSQL through Drizzle ORM. Setup, migration review,
+application, and connectivity instructions are in [docs/DATABASE.md](docs/DATABASE.md).
+
 ## Scope
 
-Phase 1 establishes the foundation only. Authentication, database, voting logic,
-contestant management, and deployment configuration are intentionally **not**
-included yet.
+The current phases establish the application and database foundations only.
+Authentication, registration, contestant management, voting logic, and
+deployment configuration are intentionally **not** included yet.

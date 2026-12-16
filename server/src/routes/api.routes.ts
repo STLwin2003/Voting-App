@@ -1,6 +1,14 @@
 import { Router } from "express";
-import { healthRouter } from "../modules/health/health.routes.js";
+import { checkDatabaseConnection } from "../modules/health/database-health.js";
+import {
+  createHealthRouter,
+  type DatabaseHealthCheck,
+} from "../modules/health/health.routes.js";
 
-export const apiRouter = Router();
-
-apiRouter.use("/health", healthRouter);
+export function createApiRouter(
+  databaseHealthCheck: DatabaseHealthCheck = checkDatabaseConnection,
+): ReturnType<typeof Router> {
+  const apiRouter = Router();
+  apiRouter.use("/health", createHealthRouter(databaseHealthCheck));
+  return apiRouter;
+}

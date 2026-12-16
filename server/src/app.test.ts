@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import express from "express";
 import request from "supertest";
-import { app } from "./app.js";
+import { app, createApp } from "./app.js";
 import { errorHandler } from "./middleware/error-handler.js";
 
 describe("GET /api/v1/health", () => {
@@ -44,5 +44,44 @@ describe("error responses", () => {
       success: false,
       message: "Internal server error",
     });
+  });
+});
+
+describe("GET /api/v1/health/db", () => {
+  it("returns HTTP 200 when the database check succeeds", async () => {
+    const testApp = createApp({ databaseHealthCheck: async () => undefined });
+    const response = await request(testApp).get("/api/v1/health/db");
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ success: true, database: "connected" });
+  });
+
+  it("returns a sanitized HTTP 503 when the database check fails", async () => {
+    const testApp = createApp({
+      databaseHealthCheck: async () => {
+        throw new Error("postgres://user:secret@db.example/private details");
+      },
+    });
+    const response = await request(testApp).get("/api/v1/health/db");
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({
+      success: false,
+      database: "unavailable",
+      message: "Database connection unavailable",
+    });
+    expect(JSON.stringify(response.body)).not.toContain("secret");
+  });
+
+  it("keeps the base health endpoint independent of database availability", async () => {
+    const testApp = createApp({
+      databaseHealthCheck: async () => {
+        throw new Error("database unavailable");
+      },
+    });
+    const response = await request(testApp).get("/api/v1/health");
+
+    expect(response.status).toBe(200);
+    expect(response.body.success).toBe(true);
   });
 });

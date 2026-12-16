@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { app } from "./app.js";
 import { env } from "./config/env.js";
+import { closeDatabase } from "./db/index.js";
 
 const server = createServer(app);
 let shuttingDown = false;
@@ -27,7 +28,14 @@ function shutdown(signal: string): void {
       process.exitCode = 1;
       return;
     }
-    process.exitCode = 0;
+    void closeDatabase()
+      .then(() => {
+        process.exitCode = 0;
+      })
+      .catch((databaseError: unknown) => {
+        console.error("Error while closing database connection", databaseError);
+        process.exitCode = 1;
+      });
   });
 }
 
