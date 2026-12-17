@@ -10,11 +10,13 @@ import { notFoundHandler } from "./middleware/not-found.js";
 import { createApiRouter } from "./routes/api.routes.js";
 import type { DatabaseHealthCheck } from "./modules/health/health.routes.js";
 import type { AuthRouterOptions } from "./modules/auth/auth.router.js";
+import type { MajorsRouterOptions } from "./modules/majors/majors.router.js";
 
 export function createApp(
   options: {
     databaseHealthCheck?: DatabaseHealthCheck;
     auth?: AuthRouterOptions;
+    majors?: MajorsRouterOptions;
   } = {},
 ): Express {
   const app = express();
@@ -25,7 +27,10 @@ export function createApp(
   app.use(cookieParser());
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
-  app.use("/api/v1", createApiRouter(options.databaseHealthCheck, options.auth));
+  app.use(
+    "/api/v1",
+    createApiRouter(options.databaseHealthCheck, options.auth, options.majors),
+  );
   app.use(notFoundHandler);
   app.use(errorHandler);
 

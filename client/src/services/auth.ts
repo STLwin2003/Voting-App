@@ -2,6 +2,7 @@ import { config } from "../lib/config";
 import type { AuthUser, MajorOption } from "../types/auth";
 
 let accessToken: string | undefined;
+let authenticatedUser: AuthUser | undefined;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -103,6 +104,7 @@ export async function loginStudent(input: {
     throw new Error("Login response was invalid");
   }
   accessToken = body.accessToken;
+  authenticatedUser = body.user;
   return body.user;
 }
 
@@ -112,4 +114,9 @@ export function getAccessToken(): string | undefined {
 
 export function clearAccessToken(): void {
   accessToken = undefined;
+  authenticatedUser = undefined;
+}
+
+export function getAuthenticatedUser(): AuthUser | undefined {
+  return authenticatedUser;
 }

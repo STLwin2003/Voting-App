@@ -1,9 +1,10 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { loginStudent } from "../services/auth";
 
 export function LoginPage() {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [rollNumber, setRollNumber] = useState("");
   const [password, setPassword] = useState("");
@@ -21,7 +22,11 @@ export function LoginPage() {
     setMessage("");
     setSubmitting(true);
     try {
-      await loginStudent({ rollNumber, password });
+      const user = await loginStudent({ rollNumber, password });
+      if (user.role === "ADMIN" || user.role === "SUPER_ADMIN") {
+        navigate("/admin/majors");
+        return;
+      }
       setMessage("Signed in successfully. Your session is ready.");
       setPassword("");
     } catch (requestError: unknown) {
