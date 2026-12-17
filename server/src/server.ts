@@ -1,10 +1,13 @@
 import { createServer } from "node:http";
 import { app } from "./app.js";
 import { env } from "./config/env.js";
+import { parseAuthEnvironment } from "./config/env.js";
 import { closeDatabase } from "./db/index.js";
 
 const server = createServer(app);
 let shuttingDown = false;
+
+parseAuthEnvironment();
 
 server.listen(env.port, () => {
   console.info(`Voting system API listening on port ${env.port}`);
@@ -33,7 +36,8 @@ function shutdown(signal: string): void {
         process.exitCode = 0;
       })
       .catch((databaseError: unknown) => {
-        console.error("Error while closing database connection", databaseError);
+        void databaseError;
+        console.error("Error while closing database connection");
         process.exitCode = 1;
       });
   });

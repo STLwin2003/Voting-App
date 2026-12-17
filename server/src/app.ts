@@ -1,4 +1,5 @@
 import cors from "cors";
+import cookieParser from "cookie-parser";
 import express from "express";
 import type { Express } from "express";
 import helmet from "helmet";
@@ -8,18 +9,23 @@ import { errorHandler } from "./middleware/error-handler.js";
 import { notFoundHandler } from "./middleware/not-found.js";
 import { createApiRouter } from "./routes/api.routes.js";
 import type { DatabaseHealthCheck } from "./modules/health/health.routes.js";
+import type { AuthRouterOptions } from "./modules/auth/auth.router.js";
 
 export function createApp(
-  options: { databaseHealthCheck?: DatabaseHealthCheck } = {},
+  options: {
+    databaseHealthCheck?: DatabaseHealthCheck;
+    auth?: AuthRouterOptions;
+  } = {},
 ): Express {
   const app = express();
 
   app.use(helmet());
-  app.use(cors({ origin: env.corsOrigins }));
+  app.use(cors({ origin: env.corsOrigins, credentials: true }));
   if (env.nodeEnv !== "test") app.use(morgan("dev"));
+  app.use(cookieParser());
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
-  app.use("/api/v1", createApiRouter(options.databaseHealthCheck));
+  app.use("/api/v1", createApiRouter(options.databaseHealthCheck, options.auth));
   app.use(notFoundHandler);
   app.use(errorHandler);
 

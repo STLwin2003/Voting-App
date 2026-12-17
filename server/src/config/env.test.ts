@@ -13,6 +13,19 @@ describe("database environment validation", () => {
     ).toThrow();
   });
 
+  it("does not include a supplied connection URL in validation errors", () => {
+    let errorMessage: string | undefined;
+    try {
+      parseDatabaseEnvironment({
+        DATABASE_URL: "https://user:sensitive-password@example.com/database",
+      });
+    } catch (error: unknown) {
+      if (error instanceof Error) errorMessage = error.message;
+    }
+    expect(errorMessage).toBeDefined();
+    expect(errorMessage).not.toContain("sensitive-password");
+  });
+
   it("parses a valid PostgreSQL URL and applies the pool default", () => {
     expect(
       parseDatabaseEnvironment({

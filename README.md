@@ -1,8 +1,9 @@
 # University King & Queen Voting Management System
 
 A modular monolith for managing university King & Queen elections. This repository
-currently contains the project foundation and the **Phase 2 database
-foundation**. Authentication and election features are not implemented.
+currently contains the project foundation, database, and **Phase 3
+authentication foundation**. Voting and election management features are not
+implemented.
 
 ## Structure
 
@@ -40,9 +41,10 @@ corresponding directory.
 - Node.js >= 22.9 (uses Node's `--env-file-if-exists` option)
 - npm >= 10 (developed on npm 12)
 
-> **Note:** npm 12 blocks package install scripts by default. After
-> `npm install`, if you see a warning that `esbuild`'s postinstall was blocked
-> (needed by `tsx` and Vite), run `npm install-scripts approve esbuild`.
+> **Note:** npm 12 blocks package install scripts by default. From `server/`,
+> approve the `argon2` install script so native Argon2id hashing works:
+> `npm install-scripts approve argon2`. If `esbuild`'s postinstall is blocked,
+> also run `npm install-scripts approve esbuild` for `tsx`/Vite tooling.
 
 ## Getting started
 
@@ -101,8 +103,13 @@ Errors share a consistent shape: `{ "success": false, "message": "..." }`.
 The server uses Supabase PostgreSQL through Drizzle ORM. Setup, migration review,
 application, and connectivity instructions are in [docs/DATABASE.md](docs/DATABASE.md).
 
+## Authentication
+
+Student registration, login, session refresh/logout, current-user authentication,
+and the role middleware are documented in [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md).
+
 ## Scope
 
-The current phases establish the application and database foundations only.
-Authentication, registration, contestant management, voting logic, and
+The current phases establish the application, database, and authentication
+foundations only. Admin provisioning, contestant management, voting logic, and
 deployment configuration are intentionally **not** included yet.
