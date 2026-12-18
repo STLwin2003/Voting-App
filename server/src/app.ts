@@ -12,6 +12,7 @@ import type { DatabaseHealthCheck } from "./modules/health/health.routes.js";
 import type { AuthRouterOptions } from "./modules/auth/auth.router.js";
 import type { MajorsRouterOptions } from "./modules/majors/majors.router.js";
 import type { ContestantsRouterOptions } from "./modules/contestants/contestants.router.js";
+import type { SessionsRouterOptions } from "./modules/sessions/sessions.router.js";
 
 export function createApp(
   options: {
@@ -19,6 +20,7 @@ export function createApp(
     auth?: AuthRouterOptions;
     majors?: MajorsRouterOptions;
     contestants?: ContestantsRouterOptions;
+    sessions?: SessionsRouterOptions;
   } = {},
 ): Express {
   const app = express();
@@ -36,6 +38,7 @@ export function createApp(
       options.auth,
       options.majors,
       options.contestants,
+      options.sessions,
     ),
   );
   app.use(notFoundHandler);

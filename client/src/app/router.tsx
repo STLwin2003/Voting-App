@@ -4,6 +4,7 @@ import { LoginPage } from "../pages/login-page";
 import { MajorManagementPage } from "../pages/major-management-page";
 import { ContestantImportPage } from "../pages/contestant-import-page";
 import { RegistrationPage } from "../pages/registration-page";
+import { SessionManagementPage } from "../pages/session-management-page";
 
 export const router = createBrowserRouter([
   { path: "/", element: <HomePage /> },
@@ -11,4 +12,5 @@ export const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
   { path: "/admin/majors", element: <MajorManagementPage /> },
   { path: "/admin/contestants", element: <ContestantImportPage /> },
+  { path: "/admin/sessions", element: <SessionManagementPage /> },
 ]);

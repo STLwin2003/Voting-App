@@ -13,12 +13,17 @@ import {
   createContestantsRouter,
   type ContestantsRouterOptions,
 } from "../modules/contestants/contestants.router.js";
+import {
+  createSessionsRouter,
+  type SessionsRouterOptions,
+} from "../modules/sessions/sessions.router.js";
 
 export function createApiRouter(
   databaseHealthCheck: DatabaseHealthCheck = checkDatabaseConnection,
   authOptions: AuthRouterOptions = {},
   majorsOptions: MajorsRouterOptions = {},
   contestantsOptions: ContestantsRouterOptions = {},
+  sessionsOptions: SessionsRouterOptions = {},
 ): ReturnType<typeof Router> {
   const apiRouter = Router();
   apiRouter.use("/health", createHealthRouter(databaseHealthCheck));
@@ -37,6 +42,14 @@ export function createApiRouter(
       ...(authOptions.repository ? { authRepository: authOptions.repository } : {}),
       ...(authOptions.getConfig ? { getConfig: authOptions.getConfig } : {}),
       ...contestantsOptions,
+    }),
+  );
+  apiRouter.use(
+    "/sessions",
+    createSessionsRouter({
+      ...(authOptions.repository ? { authRepository: authOptions.repository } : {}),
+      ...(authOptions.getConfig ? { getConfig: authOptions.getConfig } : {}),
+      ...sessionsOptions,
     }),
   );
   return apiRouter;

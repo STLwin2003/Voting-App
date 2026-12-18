@@ -159,6 +159,7 @@ function ContestantImportContent() {
         <nav className="admin-nav" aria-label="Administration">
           <Link to="/admin/majors">Majors</Link>
           <Link aria-current="page" to="/admin/contestants">Contestants</Link>
+          <Link to="/admin/sessions">Sessions</Link>
         </nav>
       </header>
 

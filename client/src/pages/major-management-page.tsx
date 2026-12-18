@@ -145,6 +145,7 @@ function MajorManagementContent() {
         <nav className="admin-nav" aria-label="Administration">
           <Link aria-current="page" to="/admin/majors">Majors</Link>
           <Link to="/admin/contestants">Contestants</Link>
+          <Link to="/admin/sessions">Sessions</Link>
         </nav>
       </header>
 

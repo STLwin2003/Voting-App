@@ -3,9 +3,13 @@ import { app } from "./app.js";
 import { env } from "./config/env.js";
 import { parseAuthEnvironment } from "./config/env.js";
 import { closeDatabase } from "./db/index.js";
+import { startSessionExpiryScheduler } from "./modules/sessions/sessions.scheduler.js";
 
 const server = createServer(app);
 let shuttingDown = false;
+const stopSessionExpiryScheduler = process.env.DATABASE_URL?.trim()
+  ? startSessionExpiryScheduler()
+  : async () => undefined;
 
 parseAuthEnvironment();
 
@@ -26,14 +30,15 @@ function shutdown(signal: string): void {
 
   server.close((error) => {
     clearTimeout(timeout);
-    if (error) {
-      console.error("Error while closing HTTP server", error);
-      process.exitCode = 1;
-      return;
-    }
-    void closeDatabase()
+    void stopSessionExpiryScheduler()
+      .then(() => closeDatabase())
       .then(() => {
-        process.exitCode = 0;
+        if (error) {
+          console.error("Error while closing HTTP server", error);
+          process.exitCode = 1;
+        } else {
+          process.exitCode = 0;
+        }
       })
       .catch((databaseError: unknown) => {
         void databaseError;
