@@ -142,7 +142,10 @@ function MajorManagementContent() {
           <span className="brand-mark" aria-hidden="true">C</span>
           Campus Crown
         </Link>
-        <span className="admin-role">MAJOR MANAGEMENT</span>
+        <nav className="admin-nav" aria-label="Administration">
+          <Link aria-current="page" to="/admin/majors">Majors</Link>
+          <Link to="/admin/contestants">Contestants</Link>
+        </nav>
       </header>
 
       <section className="admin-content" aria-labelledby="major-heading">

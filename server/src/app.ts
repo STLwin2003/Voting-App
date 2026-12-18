@@ -11,12 +11,14 @@ import { createApiRouter } from "./routes/api.routes.js";
 import type { DatabaseHealthCheck } from "./modules/health/health.routes.js";
 import type { AuthRouterOptions } from "./modules/auth/auth.router.js";
 import type { MajorsRouterOptions } from "./modules/majors/majors.router.js";
+import type { ContestantsRouterOptions } from "./modules/contestants/contestants.router.js";
 
 export function createApp(
   options: {
     databaseHealthCheck?: DatabaseHealthCheck;
     auth?: AuthRouterOptions;
     majors?: MajorsRouterOptions;
+    contestants?: ContestantsRouterOptions;
   } = {},
 ): Express {
   const app = express();
@@ -29,7 +31,12 @@ export function createApp(
   app.use(express.urlencoded({ extended: true }));
   app.use(
     "/api/v1",
-    createApiRouter(options.databaseHealthCheck, options.auth, options.majors),
+    createApiRouter(
+      options.databaseHealthCheck,
+      options.auth,
+      options.majors,
+      options.contestants,
+    ),
   );
   app.use(notFoundHandler);
   app.use(errorHandler);
