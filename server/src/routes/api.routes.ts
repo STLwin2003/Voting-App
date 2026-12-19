@@ -21,6 +21,10 @@ import {
   createRoundOneVotingRouter,
   type RoundOneVotingRouterOptions,
 } from "../modules/voting/round-one/round-one.router.js";
+import {
+  createRoundTwoVotingRouter,
+  type RoundTwoVotingRouterOptions,
+} from "../modules/voting/round-two/round-two.router.js";
 
 export function createApiRouter(
   databaseHealthCheck: DatabaseHealthCheck = checkDatabaseConnection,
@@ -29,6 +33,7 @@ export function createApiRouter(
   contestantsOptions: ContestantsRouterOptions = {},
   sessionsOptions: SessionsRouterOptions = {},
   roundOneVotingOptions: RoundOneVotingRouterOptions = {},
+  roundTwoVotingOptions: RoundTwoVotingRouterOptions = {},
 ): ReturnType<typeof Router> {
   const apiRouter = Router();
   apiRouter.use("/health", createHealthRouter(databaseHealthCheck));
@@ -63,6 +68,14 @@ export function createApiRouter(
       ...(authOptions.repository ? { authRepository: authOptions.repository } : {}),
       ...(authOptions.getConfig ? { getConfig: authOptions.getConfig } : {}),
       ...roundOneVotingOptions,
+    }),
+  );
+  apiRouter.use(
+    "/voting/round-2",
+    createRoundTwoVotingRouter({
+      ...(authOptions.repository ? { authRepository: authOptions.repository } : {}),
+      ...(authOptions.getConfig ? { getConfig: authOptions.getConfig } : {}),
+      ...roundTwoVotingOptions,
     }),
   );
   return apiRouter;
