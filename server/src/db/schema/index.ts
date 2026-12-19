@@ -5,3 +5,5 @@ export * from "./auth-sessions.js";
 export * from "./contestants.js";
 export * from "./voting-sessions.js";
 export * from "./round-one-voting.js";
+export * from "./round-one-results.js";
+export * from "./round-two-voting.js";
