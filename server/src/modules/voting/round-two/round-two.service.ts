@@ -26,4 +26,8 @@ export class RoundTwoVotingService {
   getParticipation(sessionId: string, voterId: string) {
     return this.invoke(() => this.repository.getParticipation(sessionId, voterId));
   }
+
+  submitBallot(input: Parameters<RoundTwoVotingRepository["submitBallot"]>[0]) {
+    return this.invoke(() => this.repository.submitBallot(input));
+  }
 }

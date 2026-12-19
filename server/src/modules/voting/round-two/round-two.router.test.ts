@@ -46,6 +46,7 @@ function appFor(role: UserRecord["role"], status: UserRecord["status"] = "ACTIVE
       candidates: [{ finalistId: contestantId, contestantId, bibNumber: "001", name: "Candidate", category: "KING" as const }],
     }],
     getParticipation: vi.fn(async (_id: string, voterId: string) => ({ submitted: voterId === studentId })),
+    submitBallot: vi.fn(async (input) => ({ sessionId: input.sessionId, acceptedAt: "2029-12-31T23:59:59.123456Z" })),
   };
   return { app: createApp({ auth: { repository: auth(role, status), getConfig: () => config }, roundTwoVoting: { repository } }), repository };
 }
@@ -69,6 +70,14 @@ describe("Round 2 student read API", () => {
       expect((await request(suspended.app).get(url).set("Authorization", authorization)).status).toBe(401);
       expect((await request(student.app).get(url)).status).toBe(401);
     }
+    for (const instance of [student, admin, superAdmin, suspended]) {
+      const response = await request(instance.app).post(`/api/v1/voting/round-2/sessions/${sessionId}/ballots`)
+        .set("Authorization", authorization)
+        .send({ kingContestantId: contestantId, queenContestantId: "a19cd177-2e4c-46f1-91e2-972e9c347f85" });
+      expect(response.status).toBe(instance === student ? 201 : instance === suspended ? 401 : 403);
+    }
+    expect((await request(student.app).post(`/api/v1/voting/round-2/sessions/${sessionId}/ballots`)
+      .send({ kingContestantId: contestantId, queenContestantId: "a19cd177-2e4c-46f1-91e2-972e9c347f85" })).status).toBe(401);
   });
 
   it("returns only the narrow eligible-session response shape", async () => {
@@ -100,6 +109,31 @@ describe("Round 2 student read API", () => {
     expect(response.body).toEqual({ success: true, submitted: true });
     expect(repository.getParticipation).toHaveBeenCalledWith(sessionId, studentId);
     expect(JSON.stringify(response.body)).not.toMatch(/voterId|participationId|acceptedAt|ballot/i);
+  });
+
+  it("submits only strict contestant selections using the authenticated student identity", async () => {
+    const { app, repository } = appFor("STUDENT");
+    const authorization = `Bearer ${await token()}`;
+    const body = {
+      kingContestantId: contestantId,
+      queenContestantId: "a19cd177-2e4c-46f1-91e2-972e9c347f85",
+    };
+    const response = await request(app).post(`/api/v1/voting/round-2/sessions/${sessionId}/ballots`)
+      .set("Authorization", authorization).send(body);
+    expect(response.status).toBe(201);
+    expect(response.body).toEqual({ success: true, ballot: {
+      sessionId, acceptedAt: "2029-12-31T23:59:59.123456Z",
+    } });
+    expect(repository.submitBallot).toHaveBeenCalledWith({ ...body, sessionId, voterId: studentId });
+
+    const forgedIdentity = await request(app).post(`/api/v1/voting/round-2/sessions/${sessionId}/ballots`)
+      .set("Authorization", authorization).send({ ...body, voterId: "attacker" });
+    expect(forgedIdentity.status).toBe(400);
+    expect(repository.submitBallot).toHaveBeenCalledTimes(1);
+
+    const malformed = await request(app).post(`/api/v1/voting/round-2/sessions/${sessionId}/ballots`)
+      .set("Authorization", authorization).send({ kingContestantId: "not-a-uuid", queenContestantId: body.queenContestantId });
+    expect(malformed.status).toBe(400);
   });
 
   it("validates session IDs and returns generic errors for unknown and ineligible sessions", async () => {

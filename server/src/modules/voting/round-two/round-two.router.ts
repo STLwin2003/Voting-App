@@ -6,7 +6,7 @@ import { authorize } from "../../../middleware/authorize.js";
 import type { AuthRepository } from "../../auth/auth.types.js";
 import { authRepository } from "../../auth/auth.repository.js";
 import { HttpError } from "../../../utils/http-error.js";
-import { roundTwoSessionIdSchema } from "./round-two.schemas.js";
+import { roundTwoBallotSchema, roundTwoSessionIdSchema } from "./round-two.schemas.js";
 import { roundTwoVotingRepository } from "./round-two.repository.js";
 import type { RoundTwoVotingRepository } from "./round-two.service.js";
 import { RoundTwoVotingService } from "./round-two.service.js";
@@ -41,6 +41,19 @@ export function createRoundTwoVotingRouter(options: RoundTwoVotingRouterOptions 
     if (!parsed.success) throw new HttpError(400, "Session ID must be a UUID");
     const participation = await service.getParticipation(parsed.data.sessionId, request.authUser!.id);
     response.status(200).json({ success: true, ...participation });
+  });
+
+  router.post("/sessions/:sessionId/ballots", ...student, async (request, response) => {
+    const parsedSession = roundTwoSessionIdSchema.safeParse({ sessionId: request.params.sessionId });
+    if (!parsedSession.success) throw new HttpError(400, "Session ID must be a UUID");
+    const parsedBallot = roundTwoBallotSchema.safeParse(request.body);
+    if (!parsedBallot.success) throw new HttpError(400, "KING and QUEEN contestant IDs must be UUIDs");
+    const ballot = await service.submitBallot({
+      sessionId: parsedSession.data.sessionId,
+      ...parsedBallot.data,
+      voterId: request.authUser!.id,
+    });
+    response.status(201).json({ success: true, ballot });
   });
 
   return router;
