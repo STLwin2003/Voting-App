@@ -146,6 +146,7 @@ function MajorManagementContent() {
           <Link aria-current="page" to="/admin/majors">Majors</Link>
           <Link to="/admin/contestants">Contestants</Link>
           <Link to="/admin/sessions">Sessions</Link>
+          <Link to="/admin/results">Results</Link>
         </nav>
       </header>
 

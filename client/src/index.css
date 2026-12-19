@@ -466,6 +466,26 @@ h1 em {
 .contestant-row-status.is-valid { color: #35654d; }
 .contestant-row-status.is-invalid { color: #a23e34; }
 .contestant-row-errors { margin: 6px 0 0; padding-left: 16px; color: #a23e34; font-size: 11px; line-height: 1.55; }
+.results-session-select { display: grid; max-width: 620px; gap: 8px; margin-top: 20px; color: #35443a; font-size: 12px; font-weight: 650; }
+.results-session-select select { min-height: 44px; padding: 9px 11px; border: 1px solid #d8d8ce; color: #25372d; background: white; font: inherit; font-size: 14px; }
+.results-session-select select:focus-visible, .results-category button:focus-visible { outline: 2px solid #587563; outline-offset: 2px; }
+.results-major > h2 { margin-bottom: 18px; }
+.results-category-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.results-category { min-width: 0; padding: 18px; border: 1px solid #e2e1d8; background: #fffefa; }
+.results-category-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.results-category-heading h3 { margin: 0; color: #294338; font-family: Georgia, serif; font-size: 20px; font-weight: 400; }
+.results-status { display: inline-flex; padding: 6px 9px; font-size: 10px; font-weight: 750; letter-spacing: .06em; }
+.results-status.is-ready { color: #285d40; background: #e6f0e7; }
+.results-status.is-tied { color: #715431; background: #f5efe4; }
+.results-status.is-no_votes { color: #74463c; background: #f4e8e4; }
+.results-status.is-confirmed { color: #294c3e; background: #e9eee7; }
+.results-explanation { color: #626e65; font-size: 12px; line-height: 1.6; }
+.results-confirmed { display: grid; gap: 6px; margin: 12px 0; padding: 12px; border-left: 3px solid #4a815c; color: #354b3f; background: #eff4ed; font-size: 12px; overflow-wrap: anywhere; }
+.results-confirmed strong { color: #285d40; }
+.results-table { min-width: 430px; }
+.results-table caption { text-align: left; }
+.results-table td:last-child { white-space: nowrap; }
+.results-table button:disabled { cursor: wait; opacity: .55; }
 
 @media (max-width: 760px) {
   .admin-heading-row, .admin-list-heading { align-items: stretch; flex-direction: column; }
@@ -482,4 +502,7 @@ h1 em {
   .contestant-preview-heading { align-items: flex-start; flex-direction: column; }
   .contestant-upload-form { align-items: stretch; flex-direction: column; }
   .contestant-file-name { max-width: 100%; padding-bottom: 0; }
+  .results-category-grid { grid-template-columns: 1fr; }
+  .results-category { padding: 14px; }
+  .results-table { min-width: 390px; }
 }

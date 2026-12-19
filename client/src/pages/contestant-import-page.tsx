@@ -160,6 +160,7 @@ function ContestantImportContent() {
           <Link to="/admin/majors">Majors</Link>
           <Link aria-current="page" to="/admin/contestants">Contestants</Link>
           <Link to="/admin/sessions">Sessions</Link>
+          <Link to="/admin/results">Results</Link>
         </nav>
       </header>
 

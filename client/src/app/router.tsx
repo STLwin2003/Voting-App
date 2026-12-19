@@ -6,6 +6,7 @@ import { ContestantImportPage } from "../pages/contestant-import-page";
 import { RegistrationPage } from "../pages/registration-page";
 import { SessionManagementPage } from "../pages/session-management-page";
 import { RoundOneVotingPage } from "../pages/round-one-voting-page";
+import { RoundOneResultsPage } from "../pages/round-one-results-page";
 
 export const router = createBrowserRouter([
   { path: "/", element: <HomePage /> },
@@ -15,4 +16,5 @@ export const router = createBrowserRouter([
   { path: "/admin/majors", element: <MajorManagementPage /> },
   { path: "/admin/contestants", element: <ContestantImportPage /> },
   { path: "/admin/sessions", element: <SessionManagementPage /> },
+  { path: "/admin/results", element: <RoundOneResultsPage /> },
 ]);
