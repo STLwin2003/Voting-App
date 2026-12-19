@@ -29,6 +29,13 @@
       "when": 1797611408770,
       "tag": "0003_nervous_echo",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797643898984,
+      "tag": "0004_salty_green_goblin",
+      "breakpoints": true
     }
   ]
 }

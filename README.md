@@ -1,9 +1,8 @@
 # University King & Queen Voting Management System
 
 A modular monolith for managing university King & Queen elections. This repository
-currently contains the project foundation, database, and **Phase 3
-authentication foundation**. Voting and election management features are not
-implemented.
+contains the project foundation, authentication, contestant management,
+voting-session management, and Round 1 voting.
 
 ## Structure
 
@@ -103,6 +102,36 @@ Errors share a consistent shape: `{ "success": false, "message": "..." }`.
 The server uses Supabase PostgreSQL through Drizzle ORM. Setup, migration review,
 application, and connectivity instructions are in [docs/DATABASE.md](docs/DATABASE.md).
 
+Round 1 adds a session-major snapshot, separate voter participation records,
+and ballot rows without voter IDs. Migration `server/drizzle/0004_salty_green_goblin.sql`
+backfills currently RUNNING Round 1 sessions from active majors at migration
+time. Review generated migrations before applying them; this task did not apply
+the migration or connect to PostgreSQL. The migration stops if a running Round 1
+session exists but there are no active majors to snapshot.
+
+Before applying this migration, quiesce old application instances that can start
+Round 1 sessions without creating the required-major snapshot. The migration
+locks voting sessions and majors while it checks and backfills existing scopes.
+
+Ballot rows and session-major snapshots reject UPDATE and DELETE through database
+triggers. Participation uniqueness prevents a student from completing a major
+twice in one session, while the ballot and participation inserts share a single
+transaction in the application repository. There is no database-level foreign
+key pairing a participation row to its ballot; this pairing relies on that
+single transactional application write path. The runtime role is configured
+through `DATABASE_URL`, and the repository does not define a separate restricted
+role or grants, so no database function privilege boundary is assumed.
+
+The official ballot acceptance time is captured once from PostgreSQL after the
+required locks and validations, and must be at or before the session deadline.
+That exact timestamp is stored in participation and ballot records and returned
+after the transaction commits. PostgreSQL cannot guarantee that physical commit
+completion occurs before a wall-clock deadline; the recorded time is the
+authoritative acceptance decision time. Voter identity is not stored on ballot
+rows, but this is not
+cryptographic anonymity: session/major scope, submission timestamps, database
+logs, backups, and operational access can allow records to be correlated.
+
 ## Authentication
 
 Student registration, login, session refresh/logout, current-user authentication,
@@ -110,6 +139,5 @@ and the role middleware are documented in [docs/AUTHENTICATION.md](docs/AUTHENTI
 
 ## Scope
 
-The current phases establish the application, database, and authentication
-foundations only. Admin provisioning, contestant management, voting logic, and
-deployment configuration are intentionally **not** included yet.
+Round 1 voting is implemented. Round 2, tie-break voting, results publication,
+and deployment configuration are not included.

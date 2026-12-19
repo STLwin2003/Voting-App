@@ -13,6 +13,7 @@ import type { AuthRouterOptions } from "./modules/auth/auth.router.js";
 import type { MajorsRouterOptions } from "./modules/majors/majors.router.js";
 import type { ContestantsRouterOptions } from "./modules/contestants/contestants.router.js";
 import type { SessionsRouterOptions } from "./modules/sessions/sessions.router.js";
+import type { RoundOneVotingRouterOptions } from "./modules/voting/round-one/round-one.router.js";
 
 export function createApp(
   options: {
@@ -21,6 +22,7 @@ export function createApp(
     majors?: MajorsRouterOptions;
     contestants?: ContestantsRouterOptions;
     sessions?: SessionsRouterOptions;
+    roundOneVoting?: RoundOneVotingRouterOptions;
   } = {},
 ): Express {
   const app = express();
@@ -39,6 +41,7 @@ export function createApp(
       options.majors,
       options.contestants,
       options.sessions,
+      options.roundOneVoting,
     ),
   );
   app.use(notFoundHandler);

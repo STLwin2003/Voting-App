@@ -30,6 +30,7 @@ export const contestants = pgTable(
   },
   (table) => [
     unique("contestants_bib_number_unique").on(table.bibNumber),
+    unique("contestants_id_major_category_unique").on(table.id, table.majorId, table.category),
     index("contestants_major_id_idx").on(table.majorId),
     index("contestants_category_idx").on(table.category),
   ],

@@ -27,8 +27,7 @@ export function LoginPage() {
         navigate("/admin/majors");
         return;
       }
-      setMessage("Signed in successfully. Your session is ready.");
-      setPassword("");
+      navigate("/vote/round-1");
     } catch (requestError: unknown) {
       setError(
         requestError instanceof Error

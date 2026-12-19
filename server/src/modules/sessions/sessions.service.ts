@@ -6,6 +6,7 @@ import {
   SessionEventNotFoundError,
   SessionNotFoundError,
   SessionExpiredError,
+  SessionNoActiveMajorsError,
 } from "./sessions.repository.js";
 import type {
   CreateSessionInput,
@@ -64,5 +65,6 @@ export class SessionService {
     if (error instanceof InvalidSessionTransitionError) throw new HttpError(409, error.message);
     if (error instanceof SessionAlreadyRunningError) throw new HttpError(409, error.message);
     if (error instanceof SessionExpiredError) throw new HttpError(409, error.message);
+    if (error instanceof SessionNoActiveMajorsError) throw new HttpError(409, error.message);
   }
 }

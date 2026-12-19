@@ -211,6 +211,53 @@ function listDatabase(batches: ListCandidate[][], expiredIds: Set<string>, total
 afterEach(() => vi.restoreAllMocks());
 
 describe("session repository database transitions", () => {
+  it("snapshots active majors in the same transaction before starting a Round 1 session", async () => {
+    const sequence: string[] = [];
+    let selectIndex = 0;
+    let updateIndex = 0;
+    const transaction = {
+      select: () => {
+        const current = selectIndex++;
+        const builder = {
+          from() { return builder; }, where() { return builder; }, orderBy() { return builder; },
+          for() { sequence.push(current === 0 ? "session-lock" : "major-lock"); return builder; },
+          then(resolve: (value: unknown[]) => unknown, reject: (reason: unknown) => unknown) {
+            const rows = current === 0
+              ? [{ status: "READY", type: "ROUND_1", remainingMs: null }]
+              : [{ id: "major-a" }, { id: "major-b" }];
+            return Promise.resolve(rows).then(resolve, reject);
+          },
+        };
+        return builder;
+      },
+      insert: () => ({
+        values(rows: Array<{ sessionId: string; majorId: string }>) {
+          sequence.push(`snapshot:${rows.map((row) => row.majorId).join(",")}`);
+          return Promise.resolve();
+        },
+      }),
+      update: () => {
+        const current = updateIndex++;
+        const builder = {
+          set() { return builder; },
+          where() { return builder; },
+          returning: async () => [],
+          then(resolve: (value: unknown[]) => unknown, reject: (reason: unknown) => unknown) {
+            if (current === 1) sequence.push("session-running-update");
+            return Promise.resolve([]).then(resolve, reject);
+          },
+        };
+        return builder;
+      },
+    };
+    databaseContext.database = { transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback(transaction) };
+    vi.spyOn(sessionRepository, "get").mockResolvedValue(sessionView("RUNNING"));
+
+    await sessionRepository.transition(sessionView("PAUSED").id, "start");
+
+    expect(sequence).toEqual(["session-lock", "major-lock", "snapshot:major-a,major-b", "session-running-update"]);
+  });
+
   it("locks the session row and uses database expressions to start its timer", async () => {
     const fixture = databaseFor("READY");
     vi.spyOn(sessionRepository, "get").mockResolvedValue(sessionView("RUNNING"));

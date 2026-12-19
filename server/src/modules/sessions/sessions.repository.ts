@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt, ilike, or, sql } from "drizzle-orm";
 import { getDatabase, type Database } from "../../db/index.js";
-import { events, votingSessions } from "../../db/schema/index.js";
+import { events, majors, roundOneSessionMajors, votingSessions } from "../../db/schema/index.js";
 import type {
   CreateSessionInput,
   SessionAction,
@@ -63,6 +63,13 @@ export class SessionAlreadyRunningError extends Error {
   constructor() {
     super("Another session for this event is already running");
     this.name = "SessionAlreadyRunningError";
+  }
+}
+
+export class SessionNoActiveMajorsError extends Error {
+  constructor() {
+    super("At least one active major is required to start a Round 1 session");
+    this.name = "SessionNoActiveMajorsError";
   }
 }
 
@@ -323,6 +330,7 @@ export const sessionRepository: SessionRepository = {
         const [current] = await transaction
           .select({
             status: votingSessions.status,
+            type: votingSessions.type,
             remainingMs: votingSessions.remainingMs,
           })
           .from(votingSessions)
@@ -349,6 +357,15 @@ export const sessionRepository: SessionRepository = {
               .where(eq(votingSessions.id, id));
             break;
           case "start":
+            if (current.type === "ROUND_1") {
+              const activeMajors = await transaction.select({ id: majors.id })
+                .from(majors).where(eq(majors.isActive, true)).orderBy(asc(majors.id))
+                .for("share");
+              if (activeMajors.length === 0) throw new SessionNoActiveMajorsError();
+              await transaction.insert(roundOneSessionMajors).values(
+                activeMajors.map((major) => ({ sessionId: id, majorId: major.id })),
+              );
+            }
             await transaction.update(votingSessions)
               .set({
                 status: "RUNNING",
