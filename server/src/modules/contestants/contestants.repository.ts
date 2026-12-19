@@ -88,6 +88,7 @@ export const contestantRepository: ContestantRepository = {
         .select({ id: majors.id })
         .from(majors)
         .where(and(inArray(majors.id, majorIds), eq(majors.isActive, true)))
+        .orderBy(asc(majors.id))
         .for("share");
       if (activeMajors.length !== majorIds.length) {
         throw new InactiveMajorImportError();
