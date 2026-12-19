@@ -1,6 +1,16 @@
-import { and, asc, desc, eq, gt, ilike, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, or, sql } from "drizzle-orm";
 import { getDatabase, type Database } from "../../db/index.js";
-import { events, majors, roundOneSessionMajors, votingSessions } from "../../db/schema/index.js";
+import {
+  contestants,
+  events,
+  majors,
+  roundOneConfirmedWinners,
+  roundOneResultScopes,
+  roundOneSessionMajors,
+  roundTwoFinalists,
+  roundTwoSessionSources,
+  votingSessions,
+} from "../../db/schema/index.js";
 import type {
   CreateSessionInput,
   SessionAction,
@@ -27,6 +37,8 @@ export interface SessionRecord {
   cancelledAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+  sourceRoundOneSessionId: string | null;
+  sourceRoundOneSessionName: string | null;
 }
 
 export interface SessionRepository {
@@ -73,6 +85,20 @@ export class SessionNoActiveMajorsError extends Error {
   }
 }
 
+export class SessionRoundTwoSourceError extends Error {
+  constructor(message: string, readonly statusCode: 400 | 409 = 409) {
+    super(message);
+    this.name = "SessionRoundTwoSourceError";
+  }
+}
+
+export class SessionRoundTwoResultsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SessionRoundTwoResultsError";
+  }
+}
+
 export class SessionExpiredError extends Error {
   constructor() {
     super("Voting session has already completed");
@@ -84,6 +110,11 @@ type SessionTransaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 function isPostgresError(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === code;
+}
+
+function isPostgresConstraint(error: unknown, code: string, constraintName: string): boolean {
+  return isPostgresError(error, code) && typeof error === "object" && error !== null &&
+    "constraint_name" in error && error.constraint_name === constraintName;
 }
 
 const sessionColumns = {
@@ -108,7 +139,180 @@ const sessionColumns = {
   cancelledAt: votingSessions.cancelledAt,
   createdAt: votingSessions.createdAt,
   updatedAt: votingSessions.updatedAt,
+  sourceRoundOneSessionId: sql<string | null>`(
+    SELECT source_round_one_session_id FROM round_two_session_sources
+    WHERE session_id = ${votingSessions.id}
+  )`,
+  sourceRoundOneSessionName: sql<string | null>`(
+    SELECT source.name FROM round_two_session_sources AS source_link
+    INNER JOIN voting_sessions AS source ON source.id = source_link.source_round_one_session_id
+    WHERE source_link.session_id = ${votingSessions.id}
+  )`,
+  roundTwoStartIssue: sql<string | null>`CASE
+    WHEN ${votingSessions.type} <> 'ROUND_2' THEN NULL
+    WHEN NOT EXISTS (SELECT 1 FROM round_two_session_sources link WHERE link.session_id = ${votingSessions.id})
+      THEN 'Assign a completed Round 1 source session before starting.'
+    WHEN NOT EXISTS (
+      SELECT 1 FROM round_two_session_sources link
+      INNER JOIN voting_sessions source ON source.id = link.source_round_one_session_id
+      WHERE link.session_id = ${votingSessions.id} AND source.type = 'ROUND_1'
+        AND source.status = 'COMPLETED' AND source.event_id = ${votingSessions.eventId}
+    ) THEN 'The selected source must be a completed Round 1 session for this event.'
+    WHEN NOT EXISTS (
+      SELECT 1 FROM round_two_session_sources link
+      INNER JOIN round_one_session_majors required ON required.session_id = link.source_round_one_session_id
+      WHERE link.session_id = ${votingSessions.id}
+    ) THEN 'The source Round 1 session has no required-major snapshot.'
+    WHEN EXISTS (
+      SELECT 1 FROM round_two_session_sources link
+      INNER JOIN round_one_result_scopes scope ON scope.source_session_id = link.source_round_one_session_id
+      WHERE link.session_id = ${votingSessions.id} AND scope.status = 'TIED'
+    ) THEN 'Resolve tied Round 1 results before starting Round 2.'
+    WHEN EXISTS (
+      SELECT 1 FROM round_two_session_sources link
+      INNER JOIN round_one_result_scopes scope ON scope.source_session_id = link.source_round_one_session_id
+      WHERE link.session_id = ${votingSessions.id} AND scope.status = 'NO_VOTES'
+    ) THEN 'A required Round 1 category has no votes; review the source session.'
+    WHEN EXISTS (
+      SELECT 1 FROM round_two_session_sources link
+      INNER JOIN round_one_session_majors required ON required.session_id = link.source_round_one_session_id
+      CROSS JOIN (VALUES ('KING'::contestant_category), ('QUEEN'::contestant_category)) AS category(value)
+      LEFT JOIN round_one_result_scopes scope ON scope.source_session_id = link.source_round_one_session_id
+        AND scope.major_id = required.major_id AND scope.category = category.value
+      WHERE link.session_id = ${votingSessions.id} AND (scope.id IS NULL OR scope.status <> 'CONFIRMED')
+    ) THEN 'Confirm every required King and Queen Round 1 result before starting Round 2.'
+    WHEN EXISTS (
+      SELECT 1 FROM round_two_session_sources link
+      INNER JOIN round_one_session_majors required ON required.session_id = link.source_round_one_session_id
+      WHERE link.session_id = ${votingSessions.id}
+        AND (SELECT count(*) FROM round_one_confirmed_winners winner
+          WHERE winner.source_session_id = link.source_round_one_session_id) <
+          (SELECT count(*) * 2 FROM round_one_session_majors required_count
+          WHERE required_count.session_id = link.source_round_one_session_id)
+    ) THEN 'A confirmed King or Queen winner is missing from the source results.'
+    ELSE NULL
+  END`,
 };
+
+async function validateRoundTwoSource(
+  transaction: SessionTransaction,
+  sourceSessionId: string,
+  eventId: string,
+) {
+  const [source] = await transaction.select({
+    id: votingSessions.id,
+    eventId: votingSessions.eventId,
+    type: votingSessions.type,
+    status: votingSessions.status,
+  }).from(votingSessions).where(eq(votingSessions.id, sourceSessionId)).for("share");
+  if (!source) throw new SessionRoundTwoSourceError("Select an existing completed Round 1 source session", 400);
+  if (source.type !== "ROUND_1") {
+    throw new SessionRoundTwoSourceError("The Round 2 source must be a Round 1 session", 400);
+  }
+  if (source.eventId !== eventId) {
+    throw new SessionRoundTwoSourceError("The source session must belong to the same event", 400);
+  }
+  if (source.status !== "COMPLETED") {
+    throw new SessionRoundTwoSourceError("The source Round 1 session must be completed", 409);
+  }
+}
+
+async function prepareRoundTwoFinalists(
+  transaction: SessionTransaction,
+  sessionId: string,
+  eventId: string,
+) {
+  const [link] = await transaction.select({ sourceSessionId: roundTwoSessionSources.sourceRoundOneSessionId })
+    .from(roundTwoSessionSources).where(eq(roundTwoSessionSources.sessionId, sessionId)).for("share");
+  if (!link) throw new SessionRoundTwoSourceError("Assign a completed Round 1 source before starting this session", 409);
+
+  await validateRoundTwoSource(transaction, link.sourceSessionId, eventId);
+  const requiredMajors = await transaction.select({ majorId: roundOneSessionMajors.majorId })
+    .from(roundOneSessionMajors)
+    .where(eq(roundOneSessionMajors.sessionId, link.sourceSessionId))
+    .orderBy(asc(roundOneSessionMajors.majorId))
+    .for("share");
+  if (requiredMajors.length === 0) {
+    throw new SessionRoundTwoResultsError("The source Round 1 session has no required-major snapshot");
+  }
+  const majorIds = requiredMajors.map((row) => row.majorId);
+
+  // Match Round 1 result confirmation/import lock order: majors, contestants, then result scopes.
+  const lockedMajors = await transaction.select({ id: majors.id }).from(majors)
+    .where(inArray(majors.id, majorIds)).orderBy(asc(majors.id)).for("share");
+  if (lockedMajors.length !== majorIds.length) {
+    throw new SessionRoundTwoResultsError("The source Round 1 major snapshot is incomplete");
+  }
+  const lockedContestants = await transaction.select({
+    id: contestants.id,
+    majorId: contestants.majorId,
+    category: contestants.category,
+    bibNumber: contestants.bibNumber,
+    name: contestants.name,
+  }).from(contestants).where(inArray(contestants.majorId, majorIds))
+    .orderBy(asc(contestants.majorId), asc(contestants.category), asc(contestants.id)).for("share");
+
+  const scopes = await transaction.select({
+    majorId: roundOneResultScopes.majorId,
+    category: roundOneResultScopes.category,
+    status: roundOneResultScopes.status,
+  }).from(roundOneResultScopes)
+    .where(and(
+      eq(roundOneResultScopes.sourceSessionId, link.sourceSessionId),
+      inArray(roundOneResultScopes.majorId, majorIds),
+    ))
+    .orderBy(asc(roundOneResultScopes.majorId), asc(roundOneResultScopes.category))
+    .for("share");
+  const expectedCount = majorIds.length * 2;
+  if (scopes.length !== expectedCount) {
+    throw new SessionRoundTwoResultsError("Round 1 results are incomplete. Refresh the source results before starting Round 2.");
+  }
+  const unresolved = scopes.find((scope) => scope.status !== "CONFIRMED");
+  if (unresolved) {
+    const reason = unresolved.status === "TIED" ? "contains a tied result"
+      : unresolved.status === "NO_VOTES" ? "contains a category with no votes"
+      : "has an unconfirmed result";
+    throw new SessionRoundTwoResultsError(`Round 1 results are incomplete: a required category ${reason}.`);
+  }
+
+  const winners = await transaction.select({
+    id: roundOneConfirmedWinners.id,
+    majorId: roundOneConfirmedWinners.majorId,
+    category: roundOneConfirmedWinners.category,
+    contestantId: roundOneConfirmedWinners.contestantId,
+  }).from(roundOneConfirmedWinners)
+    .where(eq(roundOneConfirmedWinners.sourceSessionId, link.sourceSessionId))
+    .orderBy(asc(roundOneConfirmedWinners.majorId), asc(roundOneConfirmedWinners.category));
+  if (winners.length !== expectedCount) {
+    throw new SessionRoundTwoResultsError("Every required major must have one confirmed King and Queen winner.");
+  }
+  const contestantById = new Map(lockedContestants.map((contestant) => [contestant.id, contestant]));
+  const winnerKeys = new Set<string>();
+  const finalists = winners.map((winner) => {
+    const key = `${winner.majorId}:${winner.category}`;
+    const contestant = contestantById.get(winner.contestantId);
+    if (!majorIds.includes(winner.majorId) || winnerKeys.has(key) || !contestant ||
+        contestant.majorId !== winner.majorId || contestant.category !== winner.category) {
+      throw new SessionRoundTwoResultsError("A confirmed winner no longer matches the source session results.");
+    }
+    winnerKeys.add(key);
+    return {
+      sessionId,
+      sourceRoundOneSessionId: link.sourceSessionId,
+      contestantId: winner.contestantId,
+      category: winner.category,
+      sourceMajorId: winner.majorId,
+      confirmedWinnerId: winner.id,
+      bibNumberSnapshot: contestant.bibNumber,
+      displayNameSnapshot: contestant.name,
+    };
+  });
+  if (winnerKeys.size !== expectedCount || finalists.some((finalist) => !scopes.some((scope) =>
+    scope.majorId === finalist.sourceMajorId && scope.category === finalist.category && scope.status === "CONFIRMED"))) {
+    throw new SessionRoundTwoResultsError("Confirmed Round 1 results do not cover every required category.");
+  }
+  await transaction.insert(roundTwoFinalists).values(finalists);
+}
 
 export async function expireDueSessions(): Promise<void> {
   const database = getDatabase();
@@ -274,10 +478,25 @@ export const sessionRepository: SessionRepository = {
 
   async create(input) {
     try {
-      const [created] = await getDatabase()
-        .insert(votingSessions)
-        .values(input)
-        .returning({ id: votingSessions.id });
+      const { sourceRoundOneSessionId, ...sessionInput } = input;
+      const created = await getDatabase().transaction(async (transaction) => {
+        if (sessionInput.type === "ROUND_2") {
+          if (!sourceRoundOneSessionId) {
+            throw new SessionRoundTwoSourceError("A completed Round 1 source session is required for Round 2", 400);
+          }
+          await validateRoundTwoSource(transaction, sourceRoundOneSessionId, sessionInput.eventId);
+        } else if (sourceRoundOneSessionId) {
+          throw new SessionRoundTwoSourceError("A source session can only be assigned to Round 2", 400);
+        }
+        const [row] = await transaction.insert(votingSessions).values(sessionInput).returning({ id: votingSessions.id });
+        if (row && sourceRoundOneSessionId) {
+          await transaction.insert(roundTwoSessionSources).values({
+            sessionId: row.id,
+            sourceRoundOneSessionId,
+          });
+        }
+        return row;
+      });
       if (!created) throw new Error("Session insert returned no row");
       const session = await this.get(created.id);
       if (!session) throw new SessionNotFoundError();
@@ -293,24 +512,69 @@ export const sessionRepository: SessionRepository = {
     try {
       await getDatabase().transaction(async (transaction) => {
         const [current] = await transaction
-          .select({ id: votingSessions.id })
+          .select({
+            id: votingSessions.id,
+            eventId: votingSessions.eventId,
+            type: votingSessions.type,
+            status: votingSessions.status,
+            startedAt: votingSessions.startedAt,
+          })
           .from(votingSessions)
           .where(eq(votingSessions.id, id))
           .for("update");
         if (!current) throw new SessionNotFoundError();
         expired = (await expireLockedSession(transaction, id)).length > 0;
         if (expired) return;
-        const [state] = await transaction
-          .select({ status: votingSessions.status })
-          .from(votingSessions)
-          .where(eq(votingSessions.id, id));
-        if (!state) throw new SessionNotFoundError();
-        if (state.status !== "DRAFT" && state.status !== "READY") {
+        if (current.status !== "DRAFT" && current.status !== "READY") {
           throw new InvalidSessionTransitionError("edit");
+        }
+        const { sourceRoundOneSessionId, ...sessionInput } = input;
+        const targetType = input.type ?? current.type;
+        if (current.type === "ROUND_2" && input.eventId && input.eventId !== current.eventId) {
+          throw new SessionRoundTwoSourceError("The event cannot be changed after a Round 1 source has been assigned");
+        }
+        if (targetType === "ROUND_2" && current.type !== "ROUND_2" && sourceRoundOneSessionId === undefined) {
+          throw new SessionRoundTwoSourceError("Select a completed Round 1 source when changing a session to Round 2", 400);
+        }
+        if (targetType !== "ROUND_2" && sourceRoundOneSessionId !== undefined) {
+          throw new SessionRoundTwoSourceError("A source session can only be assigned to Round 2", 400);
+        }
+        if (sourceRoundOneSessionId !== undefined) {
+          if (targetType !== "ROUND_2" || current.startedAt) {
+            throw new SessionRoundTwoSourceError("The source can only be assigned to an unstarted Round 2 session");
+          }
+          const [finalistCountRow] = await transaction.select({
+            count: sql<number>`count(*)::integer`,
+          }).from(roundTwoFinalists).where(eq(roundTwoFinalists.sessionId, id));
+          if ((finalistCountRow?.count ?? 0) > 0) {
+            throw new SessionRoundTwoSourceError("The source cannot be changed after finalist preparation");
+          }
+          const targetEventId = input.eventId ?? current.eventId;
+          await validateRoundTwoSource(transaction, sourceRoundOneSessionId, targetEventId);
+          await transaction.update(votingSessions)
+            .set({ ...sessionInput, updatedAt: sql`clock_timestamp()` })
+            .where(eq(votingSessions.id, id));
+          await transaction.insert(roundTwoSessionSources).values({
+            sessionId: id,
+            sourceRoundOneSessionId,
+          }).onConflictDoUpdate({
+            target: roundTwoSessionSources.sessionId,
+            set: { sourceRoundOneSessionId },
+          });
+          return;
+        }
+        if (targetType !== "ROUND_2" && current.type === "ROUND_2") {
+          throw new SessionRoundTwoSourceError("A session with a Round 2 source cannot be changed to another type");
+        }
+        if (input.eventId && current.type === "ROUND_2") {
+          const [source] = await transaction.select({
+            sourceSessionId: roundTwoSessionSources.sourceRoundOneSessionId,
+          }).from(roundTwoSessionSources).where(eq(roundTwoSessionSources.sessionId, id));
+          if (source) await validateRoundTwoSource(transaction, source.sourceSessionId, input.eventId);
         }
         await transaction
           .update(votingSessions)
-          .set({ ...input, updatedAt: sql`clock_timestamp()` })
+          .set({ ...sessionInput, updatedAt: sql`clock_timestamp()` })
           .where(eq(votingSessions.id, id));
       });
     } catch (error: unknown) {
@@ -331,6 +595,7 @@ export const sessionRepository: SessionRepository = {
           .select({
             status: votingSessions.status,
             type: votingSessions.type,
+            eventId: votingSessions.eventId,
             remainingMs: votingSessions.remainingMs,
           })
           .from(votingSessions)
@@ -365,6 +630,8 @@ export const sessionRepository: SessionRepository = {
               await transaction.insert(roundOneSessionMajors).values(
                 activeMajors.map((major) => ({ sessionId: id, majorId: major.id })),
               );
+            } else if (current.type === "ROUND_2") {
+              await prepareRoundTwoFinalists(transaction, id, current.eventId);
             }
             await transaction.update(votingSessions)
               .set({
@@ -437,7 +704,9 @@ export const sessionRepository: SessionRepository = {
         }
       });
     } catch (error: unknown) {
-      if (isPostgresError(error, "23505")) throw new SessionAlreadyRunningError();
+      if (isPostgresConstraint(error, "23505", "voting_sessions_one_running_per_event_unique")) {
+        throw new SessionAlreadyRunningError();
+      }
       throw error;
     }
     if (expired) throw new SessionExpiredError();

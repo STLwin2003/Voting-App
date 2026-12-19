@@ -21,7 +21,10 @@ function isSession(value: unknown): value is VotingSession {
     (value.pausedAt === null || typeof value.pausedAt === "string") &&
     (value.completedAt === null || typeof value.completedAt === "string") &&
     (value.cancelledAt === null || typeof value.cancelledAt === "string") &&
-    typeof value.createdAt === "string" && typeof value.updatedAt === "string";
+    typeof value.createdAt === "string" && typeof value.updatedAt === "string" &&
+    (value.sourceRoundOneSessionId === null || typeof value.sourceRoundOneSessionId === "string") &&
+    (value.sourceRoundOneSessionName === null || typeof value.sourceRoundOneSessionName === "string") &&
+    (value.roundTwoStartIssue === null || typeof value.roundTwoStartIssue === "string");
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<unknown> {
@@ -63,6 +66,7 @@ export async function listSessions(input: {
   search: string;
   type: SessionTypeFilter;
   status: SessionStatusFilter;
+  eventId?: string;
 }): Promise<SessionPage> {
   const query = new URLSearchParams({
     page: String(input.page),
@@ -71,6 +75,7 @@ export async function listSessions(input: {
     type: input.type,
     status: input.status,
   });
+  if (input.eventId) query.set("event_id", input.eventId);
   const body = await request(`/sessions?${query.toString()}`);
   if (!isRecord(body) || !Array.isArray(body.sessions) || !body.sessions.every(isSession) ||
       !isRecord(body.pagination) || typeof body.pagination.page !== "number" ||

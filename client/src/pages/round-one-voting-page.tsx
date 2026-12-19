@@ -78,7 +78,10 @@ function RoundOneVotingContent() {
     <main className="management-page">
       <header className="management-header">
         <div><p className="eyebrow">CAMPUS CROWN</p><h1>Round 1 voting</h1><p>Choose one King and one Queen for each required major.</p></div>
-        <Link to="/">Home</Link>
+        <nav className="student-voting-nav" aria-label="Student voting rounds">
+          <Link aria-current="page" to="/vote/round-1">Round 1</Link>
+          <Link to="/vote/round-2">Round 2</Link>
+        </nav>
       </header>
       {loading && <p role="status">Loading voting sessions…</p>}
       {!loading && sessions.length === 0 && <p>No active Round 1 sessions are accepting votes.</p>}

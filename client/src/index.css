@@ -487,6 +487,40 @@ h1 em {
 .results-table td:last-child { white-space: nowrap; }
 .results-table button:disabled { cursor: wait; opacity: .55; }
 
+.student-voting-nav { display: inline-flex; align-items: center; gap: 8px; }
+.student-voting-nav a { padding: 9px 12px; color: #657368; font-size: 12px; font-weight: 650; }
+.student-voting-nav a[aria-current="page"] { color: #294c3e; background: #e9eee7; }
+.student-voting-nav a:focus-visible,
+.round-two-candidate:focus-within,
+.round-two-actions button:focus-visible { outline: 2px solid #587563; outline-offset: 3px; }
+.round-two-deadline { margin: 16px 0 0; color: #626e65; font-size: 13px; }
+.round-two-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.round-two-section-heading .admin-description { margin-bottom: 0; }
+.round-two-error { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 18px; margin: 18px 0; padding: 14px; border: 1px solid #e4c7bd; color: #843c31; background: #fbf3ef; }
+.round-two-error p { flex: 1 1 260px; margin: 0; font-size: 13px; line-height: 1.55; }
+.round-two-finalist-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 22px; }
+.round-two-major { min-width: 0; padding: 18px; border: 1px solid #e2e1d8; background: #fffefa; }
+.round-two-major h3 { margin: 0 0 15px; color: #294338; font-family: Georgia, serif; font-size: 21px; font-weight: 400; }
+.round-two-category { min-width: 0; margin: 0; padding: 0; border: 0; }
+.round-two-category + .round-two-category { margin-top: 18px; padding-top: 16px; border-top: 1px solid #e8e7df; }
+.round-two-category legend { padding: 0; color: #627368; font-size: 10px; font-weight: 750; letter-spacing: .12em; }
+.round-two-candidate { display: flex; align-items: flex-start; gap: 11px; margin-top: 9px; padding: 12px; border: 1px solid #e2e1d8; background: #fbfaf6; cursor: pointer; }
+.round-two-candidate.is-selected { border-color: #77927f; background: #edf2eb; }
+.round-two-candidate input { flex: 0 0 auto; width: 17px; height: 17px; margin: 2px 0 0; accent-color: #294c3e; }
+.round-two-candidate span { display: grid; min-width: 0; gap: 5px; }
+.round-two-candidate strong { color: #2e4136; font-size: 13px; overflow-wrap: anywhere; }
+.round-two-candidate small { color: #74776e; font-size: 11px; line-height: 1.5; }
+.round-two-category:disabled .round-two-candidate { cursor: default; opacity: .72; }
+.round-two-empty-category { margin: 10px 0 0; color: #74776e; font-size: 12px; }
+.round-two-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 20px; }
+.round-two-actions .auth-submit { width: auto; min-height: 44px; padding: 0 18px; }
+.round-two-submitted { display: grid; gap: 7px; margin-top: 20px; padding: 16px; border-left: 3px solid #4a815c; color: #354b3f; background: #eff4ed; font-size: 13px; line-height: 1.6; }
+.round-two-submitted strong { color: #285d40; }
+.round-two-confirm { margin-top: 20px; padding: 18px; border: 1px solid #d7d9ce; background: #f7f7f1; }
+.round-two-confirm h3 { margin: 0; color: #294338; font-family: Georgia, serif; font-size: 21px; font-weight: 400; }
+.round-two-confirm p, .round-two-confirm li { color: #626e65; font-size: 13px; line-height: 1.65; }
+.round-two-confirm ul { padding-left: 20px; }
+
 @media (max-width: 760px) {
   .admin-heading-row, .admin-list-heading { align-items: stretch; flex-direction: column; }
   .admin-add-button { align-self: flex-start; min-height: 44px; }
@@ -505,4 +539,11 @@ h1 em {
   .results-category-grid { grid-template-columns: 1fr; }
   .results-category { padding: 14px; }
   .results-table { min-width: 390px; }
+  .student-voting-nav { width: 100%; }
+  .student-voting-nav a { padding-left: 0; }
+  .round-two-section-heading { align-items: stretch; flex-direction: column; }
+  .round-two-finalist-groups { grid-template-columns: 1fr; }
+  .round-two-major { padding: 14px; }
+  .round-two-actions { align-items: stretch; flex-direction: column; }
+  .round-two-actions button { width: 100%; }
 }

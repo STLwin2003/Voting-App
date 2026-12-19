@@ -18,8 +18,21 @@ const sessionFields = {
   durationSeconds: z.number().int().min(1).max(MAX_SESSION_DURATION_SECONDS),
 };
 
-export const createSessionSchema = z.object(sessionFields).strict();
-export const updateSessionSchema = z.object(sessionFields).partial().strict().refine(
+export const createSessionSchema = z.object({
+  ...sessionFields,
+  sourceRoundOneSessionId: z.string().uuid().optional(),
+}).strict().superRefine((value, context) => {
+  if (value.type === "ROUND_2" && !value.sourceRoundOneSessionId) {
+    context.addIssue({ code: "custom", path: ["sourceRoundOneSessionId"], message: "A completed Round 1 source session is required for Round 2" });
+  }
+  if (value.type !== "ROUND_2" && value.sourceRoundOneSessionId) {
+    context.addIssue({ code: "custom", path: ["sourceRoundOneSessionId"], message: "A source session can only be assigned to Round 2" });
+  }
+});
+export const updateSessionSchema = z.object({
+  ...sessionFields,
+  sourceRoundOneSessionId: z.string().uuid().optional(),
+}).partial().strict().refine(
   (value) => Object.keys(value).length > 0,
   { message: "At least one session field must be provided" },
 );

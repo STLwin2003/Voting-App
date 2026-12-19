@@ -17,6 +17,9 @@ export interface VotingSession {
   cancelledAt: string | null;
   createdAt: string;
   updatedAt: string;
+  sourceRoundOneSessionId: string | null;
+  sourceRoundOneSessionName: string | null;
+  roundTwoStartIssue: string | null;
 }
 
 export interface SessionEvent {
@@ -35,4 +38,5 @@ export interface SessionInput {
   name: string;
   type: SessionType;
   durationSeconds: number;
+  sourceRoundOneSessionId?: string;
 }

@@ -4,7 +4,13 @@ const databaseContext = vi.hoisted(() => ({ database: undefined as unknown }));
 
 vi.mock("../../db/index.js", () => ({ getDatabase: () => databaseContext.database }));
 
-import { InvalidSessionTransitionError, SessionExpiredError, sessionRepository } from "./sessions.repository.js";
+import {
+  InvalidSessionTransitionError,
+  SessionExpiredError,
+  SessionRoundTwoResultsError,
+  SessionRoundTwoSourceError,
+  sessionRepository,
+} from "./sessions.repository.js";
 import type { SessionRecord } from "./sessions.repository.js";
 
 function sessionView(status: "RUNNING" | "PAUSED") {
@@ -24,6 +30,9 @@ function sessionView(status: "RUNNING" | "PAUSED") {
     cancelledAt: null,
     createdAt: new Date("2026-01-01T00:00:00Z"),
     updatedAt: new Date("2026-01-01T00:00:00Z"),
+    sourceRoundOneSessionId: null,
+    sourceRoundOneSessionName: null,
+    roundTwoStartIssue: null,
   };
 }
 
@@ -208,9 +217,253 @@ function listDatabase(batches: ListCandidate[][], expiredIds: Set<string>, total
   return { locks, trace, events, expirySets, transactionConfig: () => transactionConfig };
 }
 
+function roundTwoStartDatabase(input: {
+  missingWinner?: boolean;
+  missingKing?: boolean;
+  scopeStatus?: string;
+  winnerCategory?: string;
+  contestantCategory?: string;
+  noRequiredMajors?: boolean;
+} = {}) {
+  const eventId = "04cf41cb-eef5-4260-8f36-df4c44772c59";
+  const sourceId = "fc5ff8c6-dc36-4cbf-9f4e-7ef22e438c54";
+  const sessionId = "9cf0f952-8975-4c6f-99d7-45a831ce5d8a";
+  const majorId = "8e6d3638-e92d-44f1-bbc8-5f17cf50d578";
+  const kingId = "b18799d5-8b59-4a34-9990-7318f6f147a8";
+  const queenId = "2617d5d7-6507-4aa3-8f15-6e3f998e1453";
+  const rows: unknown[][] = [
+    [{ status: "READY", type: "ROUND_2", eventId, remainingMs: null }],
+    [{ sourceSessionId: sourceId }],
+    [{ id: sourceId, eventId, type: "ROUND_1", status: "COMPLETED" }],
+    input.noRequiredMajors ? [] : [{ majorId }],
+    [{ id: majorId }],
+    [
+      { id: kingId, majorId, category: input.contestantCategory ?? "KING", bibNumber: "001", name: "King Candidate" },
+      { id: queenId, majorId, category: "QUEEN", bibNumber: "002", name: "Queen Candidate" },
+    ],
+    input.noRequiredMajors ? [] : [
+      { majorId, category: "KING", status: input.scopeStatus ?? "CONFIRMED" },
+      { majorId, category: "QUEEN", status: "CONFIRMED" },
+    ],
+    [
+      ...(!input.missingKing ? [{ id: "c110cdb8-bd52-43e5-a433-00dc8397e3ba", majorId, category: input.winnerCategory ?? "KING", contestantId: kingId }] : []),
+      ...(!input.missingWinner ? [{ id: "ea9d5d46-c1fa-4938-9d58-d5318d50b40d", majorId, category: "QUEEN", contestantId: queenId }] : []),
+    ],
+  ];
+  const order: string[] = [];
+  const insertedFinalists: unknown[] = [];
+  let selected = 0;
+  let updates = 0;
+  let committed = false;
+  let rolledBack = false;
+  const transaction = {
+    select: () => {
+      const index = selected++;
+      const builder = {
+        from() { return builder; }, where() { return builder; }, orderBy() { return builder; }, limit() { return builder; },
+        for(mode: string) { order.push(`lock:${index}:${mode}`); return builder; },
+        then(resolve: (value: unknown[]) => unknown, reject: (reason: unknown) => unknown) {
+          return Promise.resolve(rows[index] ?? []).then(resolve, reject);
+        },
+      };
+      return builder;
+    },
+    insert: () => ({ values(values: unknown[]) { insertedFinalists.push(...values); order.push("insert-finalists"); return Promise.resolve([]); } }),
+    update: () => {
+      const updateIndex = updates++;
+      const builder = {
+        set() { return builder; }, where() { return builder; },
+        returning: async () => {
+          order.push(updateIndex === 0 ? "expire-check" : "set-running");
+          return [];
+        },
+        then(resolve: (value: unknown[]) => unknown, reject: (reason: unknown) => unknown) {
+          order.push("set-running");
+          return Promise.resolve([]).then(resolve, reject);
+        },
+      };
+      return builder;
+    },
+  };
+  databaseContext.database = {
+    transaction: async (callback: (tx: unknown) => Promise<unknown>) => {
+      try {
+        const result = await callback(transaction);
+        committed = true;
+        return result;
+      } catch (error) {
+        rolledBack = true;
+        throw error;
+      }
+    },
+  };
+  return { eventId, sessionId, sourceId, insertedFinalists, order, committed: () => committed, rolledBack: () => rolledBack };
+}
+
+function sourceAssignmentDatabase(source: { id: string; eventId: string; type: string; status: string } | undefined) {
+  const eventId = "04cf41cb-eef5-4260-8f36-df4c44772c59";
+  const sourceId = "fc5ff8c6-dc36-4cbf-9f4e-7ef22e438c54";
+  const inserts: unknown[] = [];
+  let insertCount = 0;
+  const transaction = {
+    select: () => {
+      const builder = {
+        from() { return builder; }, where() { return builder; }, for() { return builder; },
+        then(resolve: (value: unknown[]) => unknown, reject: (reason: unknown) => unknown) {
+          return Promise.resolve(source ? [source] : []).then(resolve, reject);
+        },
+      };
+      return builder;
+    },
+    insert: () => {
+      insertCount += 1;
+      const builder = {
+        values(values: unknown) { inserts.push(values); return builder; },
+        returning: async () => [{ id: "9cf0f952-8975-4c6f-99d7-45a831ce5d8a" }],
+        then(resolve: (value: unknown[]) => unknown, reject: (reason: unknown) => unknown) {
+          return Promise.resolve([]).then(resolve, reject);
+        },
+      };
+      return builder;
+    },
+  };
+  databaseContext.database = { transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback(transaction) };
+  return { eventId, sourceId, inserts, insertCount: () => insertCount };
+}
+
 afterEach(() => vi.restoreAllMocks());
 
 describe("session repository database transitions", () => {
+  it("persists a validated completed same-event Round 1 source with Round 2 creation", async () => {
+    const fixture = sourceAssignmentDatabase({
+      id: "fc5ff8c6-dc36-4cbf-9f4e-7ef22e438c54",
+      eventId: "04cf41cb-eef5-4260-8f36-df4c44772c59",
+      type: "ROUND_1",
+      status: "COMPLETED",
+    });
+    vi.spyOn(sessionRepository, "get").mockResolvedValue({
+      ...sessionView("RUNNING"), type: "ROUND_2", sourceRoundOneSessionId: fixture.sourceId,
+      sourceRoundOneSessionName: "Round One", roundTwoStartIssue: null,
+    });
+    await sessionRepository.create({
+      eventId: fixture.eventId, name: "Overall Final", type: "ROUND_2", durationSeconds: 300,
+      sourceRoundOneSessionId: fixture.sourceId,
+    });
+    expect(fixture.insertCount()).toBe(2);
+    expect(fixture.inserts[1]).toEqual({ sessionId: expect.any(String), sourceRoundOneSessionId: fixture.sourceId });
+  });
+
+  it.each([
+    ["wrong session type", { type: "ROUND_2", status: "COMPLETED" }, /must be a Round 1/],
+    ["non-completed source", { type: "ROUND_1", status: "READY" }, /must be completed/],
+    ["cross-event source", { type: "ROUND_1", status: "COMPLETED", eventId: "2b4087b8-442a-45b1-a931-23aa0fdf66fe" }, /same event/],
+  ] as const)("rejects %s during backend source validation", async (_label, partial, message) => {
+    const fixture = sourceAssignmentDatabase({
+      id: "fc5ff8c6-dc36-4cbf-9f4e-7ef22e438c54",
+      eventId: "04cf41cb-eef5-4260-8f36-df4c44772c59",
+      type: "ROUND_1",
+      status: "COMPLETED",
+      ...partial,
+    });
+    await expect(sessionRepository.create({
+      eventId: fixture.eventId, name: "Overall Final", type: "ROUND_2", durationSeconds: 300,
+      sourceRoundOneSessionId: fixture.sourceId,
+    })).rejects.toThrow(message);
+    expect(fixture.insertCount()).toBe(0);
+  });
+
+  it("rejects a missing Round 2 source before inserting the session", async () => {
+    const fixture = sourceAssignmentDatabase(undefined);
+    await expect(sessionRepository.create({
+      eventId: fixture.eventId, name: "Overall Final", type: "ROUND_2", durationSeconds: 300,
+    })).rejects.toBeInstanceOf(SessionRoundTwoSourceError);
+    expect(fixture.insertCount()).toBe(0);
+  });
+
+  it("blocks source reassignment after finalist preparation exists", async () => {
+    let selectIndex = 0;
+    let sourceWrite = false;
+    const transaction = {
+      select: () => {
+        const index = selectIndex++;
+        const builder = {
+          from() { return builder; }, where() { return builder; },
+          for() { return builder; },
+          then(resolve: (value: unknown[]) => unknown, reject: (reason: unknown) => unknown) {
+            return Promise.resolve(index === 0
+              ? [{ id: "9cf0f952-8975-4c6f-99d7-45a831ce5d8a", eventId: "04cf41cb-eef5-4260-8f36-df4c44772c59", type: "ROUND_2", status: "READY", startedAt: null }]
+              : [{ count: 2 }]).then(resolve, reject);
+          },
+        };
+        return builder;
+      },
+      update: () => ({
+        set() { return this; }, where() { return this; },
+        returning: async () => [],
+      }),
+      insert: () => ({ values() { sourceWrite = true; return Promise.resolve([]); } }),
+    };
+    databaseContext.database = { transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback(transaction) };
+    await expect(sessionRepository.update("9cf0f952-8975-4c6f-99d7-45a831ce5d8a", {
+      sourceRoundOneSessionId: "fc5ff8c6-dc36-4cbf-9f4e-7ef22e438c54",
+    })).rejects.toThrow(/after finalist preparation/);
+    expect(sourceWrite).toBe(false);
+  });
+
+  it("prepares both confirmed finalists before the Round 2 RUNNING update in one transaction", async () => {
+    const fixture = roundTwoStartDatabase();
+    vi.spyOn(sessionRepository, "get").mockResolvedValue({
+      ...sessionView("RUNNING"), type: "ROUND_2", sourceRoundOneSessionId: fixture.sourceId,
+      sourceRoundOneSessionName: "Round One", roundTwoStartIssue: null,
+    });
+
+    await sessionRepository.transition(fixture.sessionId, "start");
+
+    expect(fixture.committed()).toBe(true);
+    expect(fixture.rolledBack()).toBe(false);
+    expect(fixture.insertedFinalists).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sessionId: fixture.sessionId, sourceRoundOneSessionId: fixture.sourceId, category: "KING", bibNumberSnapshot: "001" }),
+      expect.objectContaining({ sessionId: fixture.sessionId, sourceRoundOneSessionId: fixture.sourceId, category: "QUEEN", bibNumberSnapshot: "002" }),
+    ]));
+    expect(fixture.insertedFinalists).toHaveLength(2);
+    expect(new Set(fixture.insertedFinalists.map((item) => (item as { contestantId: string }).contestantId)).size).toBe(2);
+    expect(fixture.order.indexOf("insert-finalists")).toBeLessThan(fixture.order.indexOf("set-running"));
+  });
+
+  it("rolls back without transitioning when a confirmed category winner is missing", async () => {
+    const fixture = roundTwoStartDatabase({ missingWinner: true });
+    await expect(sessionRepository.transition(fixture.sessionId, "start"))
+      .rejects.toBeInstanceOf(SessionRoundTwoResultsError);
+    expect(fixture.insertedFinalists).toEqual([]);
+    expect(fixture.order).not.toContain("set-running");
+    expect(fixture.rolledBack()).toBe(true);
+    expect(fixture.committed()).toBe(false);
+  });
+
+  it("rejects tied source scopes before creating finalists", async () => {
+    const fixture = roundTwoStartDatabase({ scopeStatus: "TIED" });
+    await expect(sessionRepository.transition(fixture.sessionId, "start"))
+      .rejects.toThrow(/tied result/);
+    expect(fixture.insertedFinalists).toEqual([]);
+    expect(fixture.rolledBack()).toBe(true);
+  });
+
+  it.each([
+    ["missing KING winner", { missingKing: true }],
+    ["missing QUEEN winner", { missingWinner: true }],
+    ["no-vote scope", { scopeStatus: "NO_VOTES" }],
+    ["unconfirmed scope", { scopeStatus: "READY" }],
+    ["empty required-major snapshot", { noRequiredMajors: true }],
+    ["winner in the wrong category", { winnerCategory: "QUEEN" }],
+    ["contestant in the wrong category", { contestantCategory: "QUEEN" }],
+  ] as const)("rejects %s before finalist insertion", async (_label, options) => {
+    const fixture = roundTwoStartDatabase(options);
+    await expect(sessionRepository.transition(fixture.sessionId, "start"))
+      .rejects.toBeInstanceOf(SessionRoundTwoResultsError);
+    expect(fixture.insertedFinalists).toEqual([]);
+    expect(fixture.rolledBack()).toBe(true);
+  });
+
   it("snapshots active majors in the same transaction before starting a Round 1 session", async () => {
     const sequence: string[] = [];
     let selectIndex = 0;
