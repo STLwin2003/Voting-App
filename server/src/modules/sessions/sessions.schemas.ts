@@ -22,6 +22,9 @@ export const createSessionSchema = z.object({
   ...sessionFields,
   sourceRoundOneSessionId: z.string().uuid().optional(),
 }).strict().superRefine((value, context) => {
+  if (value.type === "TIE_BREAK") {
+    context.addIssue({ code: "custom", path: ["type"], message: "Tie-break sessions must be created from an unresolved Round 1 tie" });
+  }
   if (value.type === "ROUND_2" && !value.sourceRoundOneSessionId) {
     context.addIssue({ code: "custom", path: ["sourceRoundOneSessionId"], message: "A completed Round 1 source session is required for Round 2" });
   }
@@ -35,7 +38,9 @@ export const updateSessionSchema = z.object({
 }).partial().strict().refine(
   (value) => Object.keys(value).length > 0,
   { message: "At least one session field must be provided" },
-);
+).refine((value) => value.type !== "TIE_BREAK", {
+  path: ["type"], message: "Tie-break session type cannot be assigned through general session editing",
+});
 
 export const sessionListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(100_000).default(1),

@@ -520,6 +520,14 @@ h1 em {
 .round-two-confirm h3 { margin: 0; color: #294338; font-family: Georgia, serif; font-size: 21px; font-weight: 400; }
 .round-two-confirm p, .round-two-confirm li { color: #626e65; font-size: 13px; line-height: 1.65; }
 .round-two-confirm ul { padding-left: 20px; }
+.tie-break-panel { margin-top: 22px; padding: 20px; border: 1px solid #e2e1d8; background: #fffefa; }
+.tie-break-panel h2 { color: #294338; font-family: Georgia, serif; font-size: 23px; font-weight: 400; }
+.tie-break-round { margin-top: 18px; padding: 16px; border-top: 1px solid #e8e7df; }
+.tie-break-round h3 { color: #294338; font-size: 16px; }
+.tie-break-create { display: grid; grid-template-columns: repeat(2, minmax(180px, 1fr)); align-items: end; gap: 14px; margin-top: 20px; padding-top: 16px; border-top: 1px solid #e8e7df; }
+.tie-break-create label { display: grid; gap: 7px; color: #5b6b61; font-size: 12px; }
+.tie-break-create input, .major-search select { min-height: 42px; padding: 9px 11px; border: 1px solid #d9dacf; border-radius: 2px; color: #31463a; background: #fffefa; }
+.tie-break-create .auth-submit { grid-column: 1 / -1; width: fit-content; min-height: 44px; padding: 0 18px; }
 
 @media (max-width: 760px) {
   .admin-heading-row, .admin-list-heading { align-items: stretch; flex-direction: column; }
@@ -546,4 +554,7 @@ h1 em {
   .round-two-major { padding: 14px; }
   .round-two-actions { align-items: stretch; flex-direction: column; }
   .round-two-actions button { width: 100%; }
+  .tie-break-panel { padding: 14px; }
+  .tie-break-create { grid-template-columns: 1fr; }
+  .tie-break-create .auth-submit { width: 100%; }
 }

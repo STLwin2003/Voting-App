@@ -17,6 +17,7 @@ import type {
   SessionListQuery,
   UpdateSessionInput,
 } from "./sessions.schemas.js";
+import { prepareTieBreakFinalists } from "../voting/tie-break/tie-break.repository.js";
 
 export type SessionType = "ROUND_1" | "ROUND_2" | "TIE_BREAK";
 export type SessionStatus = "DRAFT" | "READY" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELLED";
@@ -485,6 +486,8 @@ export const sessionRepository: SessionRepository = {
             throw new SessionRoundTwoSourceError("A completed Round 1 source session is required for Round 2", 400);
           }
           await validateRoundTwoSource(transaction, sourceRoundOneSessionId, sessionInput.eventId);
+        } else if (sessionInput.type === "TIE_BREAK") {
+          throw new SessionRoundTwoSourceError("Tie-break sessions must be created from an unresolved Round 1 tie");
         } else if (sourceRoundOneSessionId) {
           throw new SessionRoundTwoSourceError("A source session can only be assigned to Round 2", 400);
         }
@@ -632,6 +635,8 @@ export const sessionRepository: SessionRepository = {
               );
             } else if (current.type === "ROUND_2") {
               await prepareRoundTwoFinalists(transaction, id, current.eventId);
+            } else if (current.type === "TIE_BREAK") {
+              await prepareTieBreakFinalists(transaction, id);
             }
             await transaction.update(votingSessions)
               .set({

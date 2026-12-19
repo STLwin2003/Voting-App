@@ -25,6 +25,7 @@ import {
   createRoundTwoVotingRouter,
   type RoundTwoVotingRouterOptions,
 } from "../modules/voting/round-two/round-two.router.js";
+import { createTieBreakRouter, type TieBreakRouterOptions } from "../modules/voting/tie-break/tie-break.router.js";
 
 export function createApiRouter(
   databaseHealthCheck: DatabaseHealthCheck = checkDatabaseConnection,
@@ -34,6 +35,7 @@ export function createApiRouter(
   sessionsOptions: SessionsRouterOptions = {},
   roundOneVotingOptions: RoundOneVotingRouterOptions = {},
   roundTwoVotingOptions: RoundTwoVotingRouterOptions = {},
+  tieBreakOptions: TieBreakRouterOptions = {},
 ): ReturnType<typeof Router> {
   const apiRouter = Router();
   apiRouter.use("/health", createHealthRouter(databaseHealthCheck));
@@ -46,6 +48,11 @@ export function createApiRouter(
       ...majorsOptions,
     }),
   );
+  apiRouter.use("/voting/tie-break", createTieBreakRouter({
+    ...(authOptions.repository ? { authRepository: authOptions.repository } : {}),
+    ...(authOptions.getConfig ? { getConfig: authOptions.getConfig } : {}),
+    ...tieBreakOptions,
+  }));
   apiRouter.use(
     "/contestants",
     createContestantsRouter({

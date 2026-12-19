@@ -16,6 +16,7 @@ import type {
   SessionListQuery,
   UpdateSessionInput,
 } from "./sessions.schemas.js";
+import { TieBreakError } from "../voting/tie-break/tie-break.repository.js";
 
 export class SessionService {
   constructor(private readonly repository: SessionRepository) {}
@@ -62,6 +63,7 @@ export class SessionService {
   }
 
   private mapRepositoryError(error: unknown): void {
+    if (error instanceof TieBreakError) throw new HttpError(error.status, error.message);
     if (error instanceof SessionNotFoundError) throw new HttpError(404, error.message);
     if (error instanceof SessionEventNotFoundError) throw new HttpError(404, error.message);
     if (error instanceof InvalidSessionTransitionError) throw new HttpError(409, error.message);

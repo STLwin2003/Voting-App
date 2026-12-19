@@ -227,6 +227,7 @@ function SessionManagementContent() {
           <Link to="/admin/contestants">Contestants</Link>
           <Link aria-current="page" to="/admin/sessions">Sessions</Link>
           <Link to="/admin/results">Results</Link>
+          <Link to="/admin/tie-breaks">Tie-breaks</Link>
         </nav>
       </header>
 
@@ -265,7 +266,7 @@ function SessionManagementContent() {
                 setSourceLoading(nextType === "ROUND_2" && Boolean(form.eventId));
                 setForm({ ...form, type: nextType, sourceRoundOneSessionId: "" });
               }}>
-                {types.map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}
+                {types.filter((item) => item !== "TIE_BREAK" || editingId !== undefined).map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}
               </select>
             </label>
             {form.type === "ROUND_2" && <label>Completed Round 1 source session
@@ -319,7 +320,7 @@ function SessionManagementContent() {
                   <td>{formatDuration(session.durationSeconds * 1000)}</td><td>{session.status}</td>
                   <td><div className="session-actions">
                     {session.status === "DRAFT" && <button className="admin-secondary-button" disabled={pendingAction !== ""} onClick={() => void act(session, "ready")} type="button">Prepare</button>}
-                    {(session.status === "DRAFT" || session.status === "READY") && <button className="admin-secondary-button" disabled={pendingAction !== ""} onClick={() => startEditing(session)} type="button">Edit</button>}
+                    {(session.status === "DRAFT" || session.status === "READY") && session.type !== "TIE_BREAK" && <button className="admin-secondary-button" disabled={pendingAction !== ""} onClick={() => startEditing(session)} type="button">Edit</button>}
                     {(session.status === "DRAFT" || session.status === "READY" || session.status === "PAUSED") && <button className="admin-secondary-button" disabled={pendingAction !== ""} onClick={() => void act(session, "cancel")} type="button">Cancel</button>}
                     {session.status === "READY" && <button className="auth-submit" disabled={pendingAction !== "" || Boolean(session.roundTwoStartIssue)} title={session.roundTwoStartIssue ?? undefined} onClick={() => void act(session, "start")} type="button">Start</button>}
                     {session.status === "RUNNING" && <><button className="admin-secondary-button" disabled={pendingAction !== ""} onClick={() => void act(session, "pause")} type="button">Pause</button><button className="auth-submit" disabled={pendingAction !== ""} onClick={() => void act(session, "complete")} type="button">Complete</button></>}

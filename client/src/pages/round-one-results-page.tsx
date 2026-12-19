@@ -155,6 +155,7 @@ function RoundOneResultsContent() {
           <Link to="/admin/contestants">Contestants</Link>
           <Link to="/admin/sessions">Sessions</Link>
           <Link aria-current="page" to="/admin/results">Results</Link>
+          <Link to="/admin/tie-breaks">Tie-breaks</Link>
         </nav>
       </header>
 

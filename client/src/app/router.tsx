@@ -8,6 +8,8 @@ import { SessionManagementPage } from "../pages/session-management-page";
 import { RoundOneVotingPage } from "../pages/round-one-voting-page";
 import { RoundOneResultsPage } from "../pages/round-one-results-page";
 import { RoundTwoVotingPage } from "../pages/round-two-voting-page";
+import { TieBreakVotingPage } from "../pages/tie-break-voting-page";
+import { TieBreakManagementPage } from "../pages/tie-break-management-page";
 
 export const router = createBrowserRouter([
   { path: "/", element: <HomePage /> },
@@ -15,8 +17,10 @@ export const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
   { path: "/vote/round-1", element: <RoundOneVotingPage /> },
   { path: "/vote/round-2", element: <RoundTwoVotingPage /> },
+  { path: "/vote/tie-break", element: <TieBreakVotingPage /> },
   { path: "/admin/majors", element: <MajorManagementPage /> },
   { path: "/admin/contestants", element: <ContestantImportPage /> },
   { path: "/admin/sessions", element: <SessionManagementPage /> },
   { path: "/admin/results", element: <RoundOneResultsPage /> },
+  { path: "/admin/tie-breaks", element: <TieBreakManagementPage /> },
 ]);

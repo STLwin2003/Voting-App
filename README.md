@@ -132,6 +132,13 @@ rows, but this is not
 cryptographic anonymity: session/major scope, submission timestamps, database
 logs, backups, and operational access can allow records to be correlated.
 
+Phase 9 tie-break repository and migration tests are mock/static checks. They do
+not prove PostgreSQL trigger timing, lock conflicts, concurrent transaction
+serialization, or rollback semantics. Validate those behaviors with integration
+tests against a disposable PostgreSQL instance before describing them as
+database-verified. No PostgreSQL integration test has been run for Phase 9.
+The tie-break management UI also has no browser-level test.
+
 ## Authentication
 
 Student registration, login, session refresh/logout, current-user authentication,

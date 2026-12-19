@@ -81,6 +81,7 @@ function RoundOneVotingContent() {
         <nav className="student-voting-nav" aria-label="Student voting rounds">
           <Link aria-current="page" to="/vote/round-1">Round 1</Link>
           <Link to="/vote/round-2">Round 2</Link>
+          <Link to="/vote/tie-break">Tie-break</Link>
         </nav>
       </header>
       {loading && <p role="status">Loading voting sessions…</p>}

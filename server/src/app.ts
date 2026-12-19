@@ -15,6 +15,7 @@ import type { ContestantsRouterOptions } from "./modules/contestants/contestants
 import type { SessionsRouterOptions } from "./modules/sessions/sessions.router.js";
 import type { RoundOneVotingRouterOptions } from "./modules/voting/round-one/round-one.router.js";
 import type { RoundTwoVotingRouterOptions } from "./modules/voting/round-two/round-two.router.js";
+import type { TieBreakRouterOptions } from "./modules/voting/tie-break/tie-break.router.js";
 
 export function createApp(
   options: {
@@ -25,6 +26,7 @@ export function createApp(
     sessions?: SessionsRouterOptions;
     roundOneVoting?: RoundOneVotingRouterOptions;
     roundTwoVoting?: RoundTwoVotingRouterOptions;
+    tieBreak?: TieBreakRouterOptions;
   } = {},
 ): Express {
   const app = express();
@@ -45,6 +47,7 @@ export function createApp(
       options.sessions,
       options.roundOneVoting,
       options.roundTwoVoting,
+      options.tieBreak,
     ),
   );
   app.use(notFoundHandler);

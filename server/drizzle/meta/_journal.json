@@ -43,6 +43,13 @@
       "when": 1797647636969,
       "tag": "0005_small_leader",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797674529601,
+      "tag": "0006_smiling_supreme_intelligence",
+      "breakpoints": true
     }
   ]
 }
