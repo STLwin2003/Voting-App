@@ -103,7 +103,7 @@ export const VotingHubPage: React.FC<VotingHubPageProps> = ({
                   className="mt-3 w-full flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#F8FAFC] hover:bg-rose-50 text-[#334155] hover:text-rose-700 border border-[#E2E8F0] text-xs font-semibold transition-colors"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  Switch Account
+                  Logout
                 </button>
               </motion.div>
             )}
