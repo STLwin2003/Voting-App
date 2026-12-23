@@ -22,7 +22,7 @@ describe("authentication environment validation", () => {
   it("provides safe token and cookie defaults", () => {
     expect(parseAuthEnvironment(validEnv)).toMatchObject({
       accessTokenTtl: "15m",
-      refreshTokenTtl: "30d",
+      refreshTokenTtl: "1d",
       cookieName: "voting_refresh_token",
       cookieSameSite: "lax",
       cookieSecure: false,

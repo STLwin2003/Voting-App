@@ -1,4 +1,4 @@
-export type SessionType = "ROUND_1" | "ROUND_2" | "TIE_BREAK";
+export type SessionType = "ROUND_1" | "ROUND_2" | "TIE_BREAK" | "ROUND_2_RUNOFF";
 export type SessionStatus = "DRAFT" | "READY" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELLED";
 
 export interface VotingSession {

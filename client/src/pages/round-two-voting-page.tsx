@@ -208,6 +208,7 @@ function RoundTwoVotingContent() {
           <Link to="/vote/round-1">Round 1</Link>
           <Link aria-current="page" to="/vote/round-2">Round 2</Link>
           <Link to="/vote/tie-break">Tie-break</Link>
+          <Link to="/vote/round-2-runoff">Round 2 Runoff</Link>
         </nav>
       </header>
 

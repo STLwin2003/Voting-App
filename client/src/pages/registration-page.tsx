@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
-import type { FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
+import { CrownCrest, IconVerifiedUser } from "../components/icons/StitchIcons";
 import { listActiveMajors, registerStudent } from "../services/auth";
 import type { MajorOption } from "../types/auth";
+
+const YEARS = ["I", "II", "III", "IV", "V"] as const;
 
 export function RegistrationPage() {
   const navigate = useNavigate();
@@ -11,17 +13,21 @@ export function RegistrationPage() {
   const [majorsError, setMajorsError] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [majorId, setMajorId] = useState("");
-  const [rollNumber, setRollNumber] = useState("");
+  const [rollYear, setRollYear] = useState("V");
+  const [rollNum, setRollNum] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
 
   useEffect(() => {
     let isCurrent = true;
     void listActiveMajors()
       .then((availableMajors) => {
-        if (isCurrent) setMajors(availableMajors);
+        if (!isCurrent) return;
+        setMajors(availableMajors);
+        if (availableMajors[0]) setMajorId(availableMajors[0].id);
       })
       .catch(() => {
         if (isCurrent) setMajorsError("Majors could not be loaded. Please retry later.");
@@ -34,21 +40,41 @@ export function RegistrationPage() {
     };
   }, []);
 
+  const selectedMajor = majors.find((m) => m.id === majorId);
+  const majorCode = selectedMajor?.code ?? "IT";
+  const composedRoll = rollNum.trim() ? `${rollYear}.${majorCode}-${rollNum.trim()}` : "";
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    if (password.length < 12) {
-      setError("Password must be at least 12 characters");
+    if (!majorId) {
+      setError("Please select your major.");
       return;
     }
-    if (password !== confirmPassword) {
-      setError("Passwords do not match");
+    if (!/^[0-9]{1,4}$/.test(rollNum.trim())) {
+      setError("Enter a numeric student roll number.");
+      return;
+    }
+    if (password.length < 6) {
+      setError("Password must be at least 6 characters.");
       return;
     }
 
     setSubmitting(true);
     try {
-      await registerStudent({ name, majorId, rollNumber, password });
+      const result = await registerStudent({
+        email: email.trim(),
+        name: name.trim(),
+        majorId,
+        rollNumber: composedRoll,
+        password,
+      });
+      if (result.verificationEmailSent) {
+        navigate(`/verify-otp?purpose=EMAIL_VERIFY&email=${encodeURIComponent(email.trim())}`, {
+          replace: true,
+        });
+        return;
+      }
       navigate("/login?registered=1", { replace: true });
     } catch (requestError: unknown) {
       setError(
@@ -63,108 +89,140 @@ export function RegistrationPage() {
 
   return (
     <main className="auth-page">
-      <Link className="auth-back" to="/" aria-label="Back to Campus Crown home">
-        <span aria-hidden="true">←</span> Campus Crown
-      </Link>
-      <section className="auth-card" aria-labelledby="register-heading">
-        <p className="auth-kicker">JOIN THE CAMPUS COMMUNITY</p>
-        <h1 id="register-heading">Create your account</h1>
-        <p className="auth-description">
-          Register as a student to be part of your university election.
-        </p>
-
-        <form className="auth-form" onSubmit={handleSubmit}>
-          <label>
-            Full name
-            <input
-              autoComplete="name"
-              maxLength={255}
-              name="name"
-              onChange={(event) => setName(event.target.value)}
-              required
-              value={name}
-            />
-          </label>
-
-          <label>
-            Major
-            <select
-              name="major_id"
-              onChange={(event) => setMajorId(event.target.value)}
-              required
-              value={majorId}
-            >
-              <option value="">
-                {majorsLoading ? "Loading majors…" : "Choose your major"}
-              </option>
-              {majors.map((major) => (
-                <option key={major.id} value={major.id}>
-                  {major.name} ({major.code})
-                </option>
-              ))}
-            </select>
-            {majorsError && <span className="field-note error-text">{majorsError}</span>}
-          </label>
-
-          <label>
-            Roll number
-            <input
-              autoComplete="username"
-              maxLength={100}
-              name="roll_number"
-              onChange={(event) => setRollNumber(event.target.value)}
-              required
-              value={rollNumber}
-            />
-          </label>
-
-          <div className="auth-field-grid">
-            <label>
-              Password
-              <input
-                autoComplete="new-password"
-                maxLength={128}
-                minLength={12}
-                name="password"
-                onChange={(event) => setPassword(event.target.value)}
-                required
-                type="password"
-                value={password}
-              />
-            </label>
-            <label>
-              Confirm password
-              <input
-                autoComplete="new-password"
-                maxLength={128}
-                minLength={12}
-                name="confirm_password"
-                onChange={(event) => setConfirmPassword(event.target.value)}
-                required
-                type="password"
-                value={confirmPassword}
-              />
-            </label>
-          </div>
-
-          {(error || majorsError) && (
-            <p className="auth-message error-text" role="alert">
-              {error || majorsError}
+      <div className="auth-inner">
+        <div className="auth-main-stack">
+          <section className="auth-hero" aria-labelledby="register-heading">
+            <div className="auth-seal" aria-hidden="true">
+              <CrownCrest width={30} height={30} />
+            </div>
+            <h1 id="register-heading">King &amp; Queen Selection</h1>
+            <p className="auth-description">
+              Your student ID is used only to verify one vote per student. Your choices remain anonymous.
             </p>
-          )}
-          <button
-            className="auth-submit"
-            disabled={submitting || majorsLoading || majors.length === 0}
-            type="submit"
-          >
-            {submitting ? "Creating account…" : "Create student account"}
-          </button>
-        </form>
+          </section>
 
-        <p className="auth-switch">
-          Already registered? <Link to="/login">Sign in</Link>
-        </p>
-      </section>
+          <section className="auth-card auth-card-compact">
+            <form className="auth-form" onSubmit={(e) => void handleSubmit(e)}>
+              <label>
+                Email
+                <input
+                  autoComplete="email"
+                  inputMode="email"
+                  maxLength={255}
+                  name="email"
+                  placeholder="Enter your email"
+                  required
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </label>
+
+              <label>
+                Full Name
+                <input
+                  autoComplete="name"
+                  maxLength={255}
+                  name="name"
+                  placeholder="Enter your full name"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </label>
+
+              <div className="auth-field-group">
+                <div className="auth-label-row">
+                  <span>Roll No.</span>
+                  <span className="auth-roll-preview">
+                    {composedRoll || `e.g. ${rollYear}.${majorCode}-3`}
+                  </span>
+                </div>
+                <div className="auth-roll-grid">
+                  <select
+                    aria-label="Year number"
+                    value={rollYear}
+                    onChange={(e) => setRollYear(e.currentTarget.value)}
+                  >
+                    {YEARS.map((y) => (
+                      <option key={y} value={y}>{y}</option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Major type"
+                    name="major_id"
+                    value={majorId}
+                    required
+                    disabled={majorsLoading || majors.length === 0}
+                    onChange={(e) => setMajorId(e.currentTarget.value)}
+                  >
+                    {majorsLoading ? (
+                      <option value="">Loading…</option>
+                    ) : majors.length === 0 ? (
+                      <option value="">No majors</option>
+                    ) : (
+                      majors.map((major) => (
+                        <option key={major.id} value={major.id}>{major.code}</option>
+                      ))
+                    )}
+                  </select>
+
+                  <input
+                    aria-label="Student roll number"
+                    inputMode="numeric"
+                    maxLength={4}
+                    pattern="[0-9]*"
+                    placeholder="No."
+                    required
+                    value={rollNum}
+                    onChange={(e) => setRollNum(e.currentTarget.value.replace(/\D/g, ""))}
+                  />
+                </div>
+                {majorsError && <span className="field-note error-text">{majorsError}</span>}
+              </div>
+
+              <label>
+                Password
+                <input
+                  autoComplete="new-password"
+                  maxLength={128}
+                  minLength={6}
+                  name="password"
+                  placeholder="Create a password"
+                  required
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </label>
+
+              {(error || majorsError) && (
+                <p className="auth-message error-text" role="alert">
+                  {error || majorsError}
+                </p>
+              )}
+
+              <button
+                className="auth-submit"
+                disabled={submitting || majorsLoading || majors.length === 0}
+                type="submit"
+              >
+                {submitting ? "Verifying…" : "Verify & Continue"}
+              </button>
+            </form>
+          </section>
+
+          <p className="auth-switch" style={{ margin: 0 }}>
+            Already registered? <Link to="/login">Login</Link>
+          </p>
+        </div>
+
+        <footer className="auth-footer-note">
+          <IconVerifiedUser width={16} height={16} />
+          <span>One verified ballot per student • Anonymous ballot</span>
+        </footer>
+      </div>
     </main>
   );
 }

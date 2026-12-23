@@ -18,38 +18,6 @@ export const env = {
     .filter(Boolean),
 };
 
-const databaseEnvSchema = z.object({
-  DATABASE_URL: z
-    .string()
-    .trim()
-    .min(1, "DATABASE_URL is required")
-    .url("DATABASE_URL must be a valid PostgreSQL connection URL")
-    .refine((value) => {
-      const normalized = value.toLowerCase();
-      return normalized.startsWith("postgres://") || normalized.startsWith("postgresql://");
-    }, "DATABASE_URL must use the postgres or postgresql protocol"),
-  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
-});
-
-export type DatabaseEnvironment = z.infer<typeof databaseEnvSchema>;
-
-export function parseDatabaseEnvironment(
-  source: NodeJS.ProcessEnv = process.env,
-): DatabaseEnvironment {
-  const result = databaseEnvSchema.safeParse(source);
-  if (!result.success) {
-    const invalidFields = [
-      ...new Set(
-        result.error.issues
-          .map((issue) => issue.path[0])
-          .filter((field): field is string => typeof field === "string"),
-      ),
-    ];
-    throw new Error(`Invalid database environment: ${invalidFields.join(", ")}`);
-  }
-  return result.data;
-}
-
 const authEnvSchema = z.object({
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_ISSUER: z.string().trim().min(1).default("campus-crown-api"),
@@ -69,7 +37,7 @@ const authEnvSchema = z.object({
       const lifetime = tokenTtlMilliseconds(value);
       return lifetime >= 1_000 && lifetime <= 90 * 86_400_000;
     })
-    .default("30d"),
+    .default("1d"),
   AUTH_COOKIE_NAME: z
     .string()
     .regex(/^[A-Za-z0-9_-]{1,64}$/)

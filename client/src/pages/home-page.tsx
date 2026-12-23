@@ -1,3 +1,5 @@
+import { Link } from "react-router";
+
 export function HomePage() {
   return (
     <main className="page-shell">
@@ -8,7 +10,12 @@ export function HomePage() {
           </span>
           <span>Campus Crown</span>
         </a>
-        <span className="phase-label">FOUNDATION PHASE</span>
+        <nav className="home-auth-nav" aria-label="Account">
+          <Link to="/login">Sign in</Link>
+          <Link className="home-register-link" to="/register">
+            Create account
+          </Link>
+        </nav>
       </header>
 
       <section className="hero" aria-labelledby="welcome-heading">

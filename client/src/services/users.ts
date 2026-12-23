@@ -1,0 +1,110 @@
+import { config } from "../lib/config";
+import type { AdminPermission, UserRole } from "../types/auth";
+import { getAccessToken } from "./auth";
+
+export interface AdminUserRow {
+  id: string;
+  name: string;
+  email: string | null;
+  emailVerified: boolean;
+  rollNumber: string | null;
+  majorId: string | null;
+  majorName: string;
+  majorCode: string;
+  departmentName: string | null;
+  position: string | null;
+  role: UserRole;
+  adminPermission: AdminPermission | null;
+  status: "ACTIVE" | "PENDING" | "SUSPENDED";
+  s1Voted: boolean | null;
+  s2Voted: boolean | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export async function usersApi(
+  path: string,
+  init: RequestInit = {},
+): Promise<Record<string, unknown>> {
+  const token = getAccessToken();
+  if (!token) throw new Error("Sign in to continue");
+  const res = await fetch(`${config.apiBaseUrl}/admin/users${path}`, {
+    ...init,
+    credentials: "include",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...init.headers,
+    },
+  });
+  const body: unknown = await res.json().catch(() => undefined);
+  if (!res.ok) {
+    const msg =
+      body && typeof body === "object" && "message" in body && typeof body.message === "string"
+        ? body.message
+        : "User request failed";
+    throw new Error(msg);
+  }
+  return body as Record<string, unknown>;
+}
+
+export async function listAdminUsers(filters: {
+  search?: string;
+  role?: UserRole | "ALL";
+  roles?: UserRole[];
+  adminPermission?: AdminPermission | "ALL";
+  year?: string;
+  status?: "ALL" | "ACTIVE" | "PENDING" | "SUSPENDED";
+  voted?: "ALL" | "VOTED" | "NOT_VOTED";
+} = {}): Promise<AdminUserRow[]> {
+  const params = new URLSearchParams();
+  if (filters.search?.trim()) params.set("search", filters.search.trim());
+  if (filters.roles && filters.roles.length > 0) {
+    params.set("role", filters.roles.join(","));
+  } else if (filters.role && filters.role !== "ALL") {
+    params.set("role", filters.role);
+  }
+  if (filters.adminPermission && filters.adminPermission !== "ALL") {
+    params.set("adminPermission", filters.adminPermission);
+  }
+  if (filters.year && filters.year !== "ALL") {
+    params.set("year", filters.year);
+  }
+  if (filters.status && filters.status !== "ALL") params.set("status", filters.status);
+  if (filters.voted && filters.voted !== "ALL") params.set("voted", filters.voted);
+  const query = params.toString();
+  const body = await usersApi(query ? `?${query}` : "");
+  return (body.users ?? []) as AdminUserRow[];
+}
+
+export async function getAdminUser(id: string): Promise<AdminUserRow> {
+  const body = await usersApi(`/${encodeURIComponent(id)}`);
+  return body.user as AdminUserRow;
+}
+
+export async function createAdminUser(payload: Record<string, unknown>): Promise<AdminUserRow> {
+  const body = await usersApi("", { method: "POST", body: JSON.stringify(payload) });
+  return body.user as AdminUserRow;
+}
+
+export async function updateAdminUser(
+  id: string,
+  payload: Record<string, unknown>,
+): Promise<AdminUserRow> {
+  const body = await usersApi(`/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+  return body.user as AdminUserRow;
+}
+
+export async function resetAdminUserPassword(id: string, password: string): Promise<void> {
+  await usersApi(`/${encodeURIComponent(id)}/reset-password`, {
+    method: "POST",
+    body: JSON.stringify({ password }),
+  });
+}
+
+export async function deleteAdminUser(id: string): Promise<void> {
+  await usersApi(`/${encodeURIComponent(id)}`, { method: "DELETE" });
+}

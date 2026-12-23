@@ -1,331 +1,254 @@
-import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
-import { Link, Navigate } from "react-router";
-import { getAccessToken, getAuthenticatedUser } from "../services/auth";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Navigate } from "react-router";
+import { AdminLayout } from "../components/admin/AdminLayout";
 import {
-  confirmContestantImport,
-  listContestants,
-  previewContestantCsv,
-} from "../services/contestants";
-import type {
-  ContestantImportPreview,
-  ContestantRecord,
-} from "../types/contestants";
+  ConfirmDialog, DataTable, EmptyState, ErrorState, FormDrawer, LoadingState,
+} from "../components/admin/AdminControls";
+import { canAdminWrite, getAccessToken, getAuthenticatedUser } from "../services/auth";
+import { confirmContestantImport, listContestants, previewContestantCsv } from "../services/contestants";
+import { listManagedMajors } from "../services/majors";
+import type { ContestantCategory, ContestantImportPreview, ContestantRecord } from "../types/contestants";
+import type { ManagedMajor } from "../types/major-management";
+import "./contestant-import-page.css";
 
-const pageSize = 10;
+const pageSize = 20;
+const previewPageSize = 25;
 const maxFileBytes = 2 * 1024 * 1024;
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "The request could not be completed";
 }
 
-export function ContestantImportPage() {
-  const user = getAuthenticatedUser();
-  if (!getAccessToken() || !user) return <Navigate replace to="/login" />;
-  if (user.role !== "ADMIN" && user.role !== "SUPER_ADMIN") {
-    return <Navigate replace to="/" />;
-  }
-  return <ContestantImportContent />;
+function fileError(file: File): string {
+  if (!file.name.toLowerCase().endsWith(".csv")) return "Choose a file with the .csv extension.";
+  if (file.size > maxFileBytes) return "CSV files must be 2 MB or smaller.";
+  if (file.size === 0) return "The CSV file is empty.";
+  return "";
 }
 
-function ContestantImportContent() {
-  const [selectedFile, setSelectedFile] = useState<File | undefined>();
-  const [fileInputKey, setFileInputKey] = useState(0);
-  const [preview, setPreview] = useState<ContestantImportPreview | undefined>();
-  const [previewing, setPreviewing] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const confirmingRef = useRef(false);
-  const [uploadError, setUploadError] = useState("");
-  const [successMessage, setSuccessMessage] = useState("");
+function CategoryBadge({ category }: { category: ContestantCategory }) {
+  return <span className={`cc-category-badge is-${category.toLowerCase()}`}>{category === "KING" ? "King" : "Queen"}</span>;
+}
+
+async function loadMajors(): Promise<ManagedMajor[]> {
+  const first = await listManagedMajors({ page: 1, pageSize: 100, search: "", status: "all" });
+  const majors = [...first.majors];
+  for (let page = 2; page <= first.pagination.totalPages; page += 1) {
+    const result = await listManagedMajors({ page, pageSize: 100, search: "", status: "all" });
+    majors.push(...result.majors);
+  }
+  return majors;
+}
+
+async function loadContestants(page: number, search: string, category: "all" | ContestantCategory, majorId: string) {
+  if (!majorId) return listContestants({ page, pageSize, search, category });
+  // The existing API has no major parameter. Filter across all matching pages before paginating.
+  const first = await listContestants({ page: 1, pageSize: 100, search, category });
+  const matching = first.contestants.filter((item) => item.majorId === majorId);
+  for (let next = 2; next <= first.pagination.totalPages; next += 1) {
+    const result = await listContestants({ page: next, pageSize: 100, search, category });
+    matching.push(...result.contestants.filter((item) => item.majorId === majorId));
+  }
+  return {
+    contestants: matching.slice((page - 1) * pageSize, page * pageSize),
+    pagination: { page, pageSize, total: matching.length, totalPages: Math.ceil(matching.length / pageSize) },
+  };
+}
+
+export function ContestantImportPage() {
+  const user = getAuthenticatedUser();
+  if (!getAccessToken() || !user) return <Navigate replace to="/admin/login" />;
+  if (user.role !== "ADMIN" && user.role !== "SUPER_ADMIN") return <Navigate replace to="/" />;
+  return <ContestantManagement canWrite={canAdminWrite(user)} />;
+}
+
+function ContestantManagement({ canWrite }: { canWrite: boolean }) {
+  const [majors, setMajors] = useState<ManagedMajor[]>([]);
+  const [majorError, setMajorError] = useState("");
   const [contestants, setContestants] = useState<ContestantRecord[]>([]);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
-  const [category, setCategory] = useState<"all" | "KING" | "QUEEN">("all");
+  const [category, setCategory] = useState<"all" | ContestantCategory>("all");
+  const [majorId, setMajorId] = useState("");
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState("");
   const [reloadCount, setReloadCount] = useState(0);
 
+  const [importOpen, setImportOpen] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File>();
+  const [fileInputKey, setFileInputKey] = useState(0);
+  const [preview, setPreview] = useState<ContestantImportPreview>();
+  const [previewPage, setPreviewPage] = useState(1);
+  const [previewing, setPreviewing] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const importGuard = useRef(false);
+  const [uploadError, setUploadError] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
+
   useEffect(() => {
     let current = true;
-    void listContestants({ page, pageSize, search, category })
-      .then((result) => {
-        if (!current) return;
-        setContestants(result.contestants);
-        setTotal(result.pagination.total);
-        setTotalPages(result.pagination.totalPages);
-        setListError("");
-      })
-      .catch((error: unknown) => {
-        if (current) setListError(getErrorMessage(error));
-      })
-      .finally(() => {
-        if (current) setListLoading(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [page, reloadCount, search, category]);
+    void loadMajors().then((result) => { if (current) setMajors(result); })
+      .catch((error: unknown) => { if (current) setMajorError(getErrorMessage(error)); });
+    return () => { current = false; };
+  }, []);
 
-  function resetPreview() {
-    setPreview(undefined);
-    setSelectedFile(undefined);
-    setFileInputKey((value) => value + 1);
-    setUploadError("");
+  useEffect(() => {
+    let current = true;
+    void loadContestants(page, search, category, majorId).then((result) => {
+      if (!current) return;
+      setContestants(result.contestants);
+      setTotal(result.pagination.total);
+      setTotalPages(result.pagination.totalPages);
+      setListError("");
+    }).catch((error: unknown) => {
+      if (current) setListError(getErrorMessage(error));
+    }).finally(() => { if (current) setListLoading(false); });
+    return () => { current = false; };
+  }, [page, search, category, majorId, reloadCount]);
+
+  function clearFilters() {
+    setSearchInput(""); setSearch(""); setCategory("all"); setMajorId("");
+    setPage(1); setListLoading(true); setReloadCount((value) => value + 1);
   }
 
-  function handleFileChange(file: File | undefined) {
-    setSelectedFile(file);
-    setPreview(undefined);
-    setUploadError("");
-    setSuccessMessage("");
+  function resetUpload() {
+    setSelectedFile(undefined); setPreview(undefined); setPreviewPage(1);
+    setFileInputKey((value) => value + 1); setUploadError("");
+  }
+
+  function selectFile(file: File | undefined) {
+    setSelectedFile(file); setPreview(undefined); setPreviewPage(1);
+    setUploadError(file ? fileError(file) : "");
   }
 
   async function handlePreview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setUploadError("");
-    setSuccessMessage("");
-    if (!selectedFile) {
-      setUploadError("Choose a CSV file first.");
-      return;
-    }
-    if (!selectedFile.name.toLowerCase().endsWith(".csv")) {
-      setUploadError("Choose a file with the .csv extension.");
-      return;
-    }
-    if (selectedFile.size > maxFileBytes) {
-      setUploadError("CSV files must be 2 MB or smaller.");
-      return;
-    }
-
-    setPreviewing(true);
-    setPreview(undefined);
-    try {
-      setPreview(await previewContestantCsv(selectedFile));
-    } catch (error: unknown) {
-      setUploadError(getErrorMessage(error));
-    } finally {
-      setPreviewing(false);
-    }
+    if (!selectedFile || fileError(selectedFile) || previewing || importing) return;
+    setUploadError(""); setPreviewing(true); setPreview(undefined); setPreviewPage(1);
+    try { setPreview(await previewContestantCsv(selectedFile)); }
+    catch (error: unknown) { setUploadError(getErrorMessage(error)); }
+    finally { setPreviewing(false); }
   }
 
   async function handleConfirmImport() {
-    if (confirmingRef.current) return;
-    if (!preview?.batchId || preview.validRows === 0) return;
-    confirmingRef.current = true;
-    const confirmed = window.confirm(
-      `Import ${preview.validRows} valid contestant records? ${preview.invalidRows} invalid rows will not be imported.`,
-    );
-    if (!confirmed) {
-      confirmingRef.current = false;
-      return;
-    }
-
-    setImporting(true);
-    setUploadError("");
+    if (importGuard.current || !preview?.batchId || preview.validRows === 0) return;
+    importGuard.current = true;
+    setConfirmOpen(false); setImporting(true); setUploadError("");
     try {
-      const importedCount = await confirmContestantImport(preview.batchId);
-      setSuccessMessage(`Import complete: ${importedCount} contestants added.`);
-      resetPreview();
-      setListLoading(true);
-      setPage(1);
-      setReloadCount((value) => value + 1);
+      const count = await confirmContestantImport(preview.batchId);
+      setSuccessMessage(`Import complete. ${count} ${count === 1 ? "contestant" : "contestants"} added.`);
+      resetUpload(); setImportOpen(false); clearFilters();
     } catch (error: unknown) {
-      setUploadError(getErrorMessage(error));
-      setPreview(undefined);
-    } finally {
-      setImporting(false);
-      confirmingRef.current = false;
-    }
+      setUploadError(getErrorMessage(error)); setPreview(undefined);
+    } finally { setImporting(false); importGuard.current = false; }
   }
 
-  function handleSearch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setPage(1);
-    setSearch(searchInput.trim());
-    setListLoading(true);
-    setReloadCount((value) => value + 1);
-  }
+  const previewPages = Math.ceil((preview?.rows.length ?? 0) / previewPageSize);
+  const visiblePreview = preview?.rows.slice((previewPage - 1) * previewPageSize, previewPage * previewPageSize) ?? [];
 
-  return (
-    <main className="admin-page">
-      <header className="admin-topbar">
-        <Link className="admin-brand" to="/">
-          <span className="brand-mark" aria-hidden="true">C</span>
-          Campus Crown
-        </Link>
-        <nav className="admin-nav" aria-label="Administration">
-          <Link to="/admin/majors">Majors</Link>
-          <Link aria-current="page" to="/admin/contestants">Contestants</Link>
-          <Link to="/admin/sessions">Sessions</Link>
-          <Link to="/admin/results">Results</Link>
-          <Link to="/admin/tie-breaks">Tie-breaks</Link>
-        </nav>
-      </header>
-
-      <section className="admin-content" aria-labelledby="contestant-heading">
-        <Link className="admin-back" to="/">← Back to home</Link>
-        <div className="admin-heading-row">
-          <div>
-            <p className="auth-kicker">ELECTION ROSTER</p>
-            <h1 id="contestant-heading">Contestants</h1>
-            <p className="admin-description">
-              Preview and import contestant records from a CSV file.
-            </p>
+  return <AdminLayout title="Contestants">
+    <div className="cc-page-heading">
+      <div><p className="cc-eyebrow">Election roster</p><h1>Contestants</h1>
+        <p>Review the contestant roster and import records from CSV.</p></div>
+      {canWrite && (
+        <button className="cc-primary" type="button" onClick={() => {
+          setSuccessMessage(""); setImportOpen(true);
+        }}>Import CSV</button>
+      )}
+    </div>
+    {successMessage && <p className="cc-feedback" role="status">{successMessage}</p>}
+    <section className="cc-content-card cc-contestants" aria-label="Contestant roster">
+      <div className="cc-list-toolbar"><div><h2>Contestant list</h2>
+        <p>{total} {total === 1 ? "contestant" : "contestants"}</p></div></div>
+      <div className="cc-contestant-filters">
+        <form className="cc-search" role="search" onSubmit={(event) => {
+          event.preventDefault(); setSearch(searchInput.trim()); setPage(1);
+          setListLoading(true); setReloadCount((value) => value + 1);
+        }}>
+          <label className="visually-hidden" htmlFor="contestant-search">Search contestants</label>
+          <input id="contestant-search" placeholder="Search name or bib number" maxLength={100}
+            value={searchInput} onChange={(event) => setSearchInput(event.target.value)} />
+          <button className="cc-secondary" type="submit">Search</button>
+        </form>
+        <label>Major<select value={majorId} onChange={(event) => {
+          setMajorId(event.target.value); setPage(1); setListLoading(true);
+        }}><option value="">All majors</option>
+          {majors.map((major) => <option key={major.id} value={major.id}>{major.name}{major.isActive ? "" : " (inactive)"}</option>)}
+        </select></label>
+        <label>Category<select value={category} onChange={(event) => {
+          setCategory(event.target.value as "all" | ContestantCategory); setPage(1); setListLoading(true);
+        }}><option value="all">All categories</option><option value="KING">King</option><option value="QUEEN">Queen</option></select></label>
+        <button className="cc-secondary" type="button" onClick={clearFilters}>Clear filters</button>
+      </div>
+      {majorError && <ErrorState>Could not load major filters. {majorError}</ErrorState>}
+      {listLoading ? <LoadingState>Loading contestants…</LoadingState>
+        : listError ? <ErrorState>{listError}</ErrorState>
+        : !contestants.length ? <EmptyState>No contestants match your filters.</EmptyState>
+        : <>
+          <div className="cc-contestant-desktop"><DataTable label="Contestants">
+            <thead><tr><th scope="col">Candidate</th><th scope="col">Bib number</th><th scope="col">Major</th>
+              <th scope="col">Category</th><th scope="col">Created</th></tr></thead>
+            <tbody>{contestants.map((item) => <tr key={item.id}><td><strong>{item.name}</strong></td>
+              <td><span className="cc-code">{item.bibNumber}</span></td><td>{item.majorName}</td>
+              <td><CategoryBadge category={item.category} /></td><td>{new Date(item.createdAt).toLocaleDateString()}</td></tr>)}</tbody>
+          </DataTable></div>
+          <div className="cc-contestant-mobile">{contestants.map((item) => <article className="cc-major-card" key={item.id}>
+            <div className="cc-card-top"><span className="cc-code">{item.bibNumber}</span><CategoryBadge category={item.category} /></div>
+            <h3>{item.name}</h3><p>{item.majorName}</p><small>Created {new Date(item.createdAt).toLocaleDateString()}</small>
+          </article>)}</div>
+        </>}
+      {total > pageSize && <footer className="cc-pagination"><span>Page {totalPages ? page : 0} of {totalPages}</span><div>
+        <button className="cc-secondary" type="button" disabled={page <= 1 || listLoading}
+          onClick={() => { setListLoading(true); setPage((value) => value - 1); }}>Previous</button>
+        <button className="cc-secondary" type="button" disabled={page >= totalPages || listLoading}
+          onClick={() => { setListLoading(true); setPage((value) => value + 1); }}>Next</button>
+      </div></footer>}
+    </section>
+    {canWrite && importOpen && <FormDrawer title="Import contestants" onClose={() => {
+      if (!previewing && !importing) { setImportOpen(false); resetUpload(); }
+    }}>
+      <div className="cc-import-panel">
+        <p className="cc-import-help">Upload a UTF-8 CSV with columns <code>bib_number, name, major, category</code>. Use an active major name or code and KING or QUEEN. Maximum 2 MB.</p>
+        <form className="cc-form" onSubmit={(event) => void handlePreview(event)}>
+          <label>1. Select CSV file<input key={fileInputKey} type="file" accept=".csv,text/csv,application/vnd.ms-excel"
+            disabled={previewing || importing} onChange={(event) => selectFile(event.currentTarget.files?.[0])} /></label>
+          {selectedFile && <p className="cc-import-help">Selected file: <strong>{selectedFile.name}</strong></p>}
+          <button className="cc-primary" type="submit" disabled={!selectedFile || Boolean(fileError(selectedFile)) || previewing || importing}>
+            {previewing ? "Validating CSV…" : "Preview import"}</button>
+        </form>
+        {uploadError && <ErrorState>{uploadError}</ErrorState>}
+        {preview && <section className="cc-import-preview" aria-label="Import preview">
+          <h3>2. Review preview</h3>
+          <div className="cc-import-summary">
+            <div><strong>{preview.totalRows}</strong><span>Total</span></div>
+            <div><strong>{preview.validRows}</strong><span>Valid</span></div>
+            <div><strong>{preview.invalidRows}</strong><span>Invalid</span></div>
+            <div><strong>{preview.duplicateRows}</strong><span>Duplicates</span></div>
           </div>
-        </div>
-
-        <section className="admin-panel" aria-labelledby="csv-upload-heading">
-          <h2 id="csv-upload-heading">Import contestants</h2>
-          <p className="contestant-help">
-            CSV columns: <code>bib_number,name,major,category</code>. Major accepts an active major name or code; category must be KING or QUEEN. Maximum file size: 2 MB.
-          </p>
-          <form className="contestant-upload-form" onSubmit={handlePreview}>
-            <label className="contestant-file-label" htmlFor="contestant-csv">
-              CSV file
-              <input
-                key={fileInputKey}
-                accept=".csv,text/csv,application/vnd.ms-excel"
-                id="contestant-csv"
-                onChange={(event) => handleFileChange(event.currentTarget.files?.[0])}
-                type="file"
-              />
-            </label>
-            {selectedFile && <span className="contestant-file-name">{selectedFile.name}</span>}
-            <button className="auth-submit contestant-preview-button" disabled={previewing || !selectedFile} type="submit">
-              {previewing ? "Validating CSV…" : "Upload and preview"}
-            </button>
-          </form>
-          {uploadError && <p className="auth-message error-text" role="alert">{uploadError}</p>}
-          {successMessage && <p className="auth-message success-text" role="status">{successMessage}</p>}
-
-          {preview && (
-            <div className="contestant-preview" aria-labelledby="preview-heading">
-              <div className="contestant-preview-heading">
-                <div>
-                  <h3 id="preview-heading">Import preview</h3>
-                  <p>Review each row before confirming the import.</p>
-                </div>
-                <button className="admin-secondary-button" onClick={resetPreview} type="button">Discard preview</button>
-              </div>
-              <div className="contestant-summary">
-                <div><strong>{preview.totalRows}</strong><span>Total rows</span></div>
-                <div><strong>{preview.validRows}</strong><span>Valid</span></div>
-                <div><strong>{preview.invalidRows}</strong><span>Invalid</span></div>
-                <div><strong>{preview.duplicateRows}</strong><span>Duplicate rows</span></div>
-              </div>
-              {preview.validRows > 0 && preview.invalidRows > 0 && (
-                <p className="contestant-partial-note">
-                  Only the {preview.validRows} valid records are eligible for import. Invalid rows will be excluded.
-                </p>
-              )}
-              {preview.batchId && preview.validRows > 0 && (
-                <div className="contestant-confirm-row">
-                  <button className="auth-submit" disabled={importing} onClick={() => void handleConfirmImport()} type="button">
-                    {importing ? "Importing…" : `Confirm import of ${preview.validRows} valid records`}
-                  </button>
-                </div>
-              )}
-              <div className="major-table-wrap">
-                <table className="major-table contestant-preview-table">
-                  <thead>
-                    <tr><th scope="col">CSV row</th><th scope="col">Bib Number</th><th scope="col">Name</th><th scope="col">Major</th><th scope="col">Category</th><th scope="col">Validation</th></tr>
-                  </thead>
-                  <tbody>
-                    {preview.rows.map((row) => (
-                      <tr key={row.rowNumber}>
-                        <td>{row.rowNumber}</td>
-                        <td>{row.bibNumber || "—"}</td>
-                        <td>{row.name || "—"}</td>
-                        <td>{row.major || "—"}</td>
-                        <td>{row.category || "—"}</td>
-                        <td>
-                          <span className={`contestant-row-status ${row.valid ? "is-valid" : "is-invalid"}`}>
-                            {row.valid ? "Valid" : row.duplicate ? "Duplicate" : "Invalid"}
-                          </span>
-                          {row.errors.length > 0 && (
-                            <ul className="contestant-row-errors">
-                              {row.errors.map((message, index) => <li key={`${row.rowNumber}-${index}`}>{message}</li>)}
-                            </ul>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </section>
-
-        <section className="admin-panel" aria-labelledby="contestant-list-heading">
-          <div className="admin-list-heading">
-            <div>
-              <h2 id="contestant-list-heading">Contestant list</h2>
-              <p>{total} {total === 1 ? "contestant" : "contestants"}</p>
-            </div>
-            <form className="major-search" onSubmit={handleSearch} role="search">
-              <label className="visually-hidden" htmlFor="contestant-search">Search contestants</label>
-              <input
-                id="contestant-search"
-                maxLength={100}
-                onChange={(event) => setSearchInput(event.target.value)}
-                placeholder="Search Bib Number, name, or major"
-                value={searchInput}
-              />
-              <button className="admin-secondary-button" type="submit">Search</button>
-            </form>
-            <label className="contestant-category-filter">
-              Category
-              <select
-                onChange={(event) => {
-                  setCategory(event.currentTarget.value as "all" | "KING" | "QUEEN");
-                  setPage(1);
-                  setListLoading(true);
-                }}
-                value={category}
-              >
-                <option value="all">All</option>
-                <option value="KING">KING</option>
-                <option value="QUEEN">QUEEN</option>
-              </select>
-            </label>
-          </div>
-          {listError && <p className="auth-message error-text" role="alert">{listError}</p>}
-          {listLoading ? (
-            <p className="admin-state" role="status">Loading contestants…</p>
-          ) : contestants.length === 0 ? (
-            <p className="admin-state">No contestants found.</p>
-          ) : (
-            <div className="major-table-wrap">
-              <table className="major-table">
-                <thead>
-                  <tr><th scope="col">Bib Number</th><th scope="col">Name</th><th scope="col">Major</th><th scope="col">Category</th></tr>
-                </thead>
-                <tbody>
-                  {contestants.map((contestant) => (
-                    <tr key={contestant.id}>
-                      <td><span className="major-code">{contestant.bibNumber}</span></td>
-                      <td>{contestant.name}</td>
-                      <td>{contestant.majorName}</td>
-                      <td>{contestant.category}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <footer className="major-pagination">
-            <span>Page {totalPages === 0 ? 0 : page} of {totalPages}</span>
-            <div>
-              <button className="admin-secondary-button" disabled={page <= 1 || listLoading} onClick={() => { setListLoading(true); setPage((value) => value - 1); }} type="button">Previous</button>
-              <button className="admin-secondary-button" disabled={page >= totalPages || listLoading} onClick={() => { setListLoading(true); setPage((value) => value + 1); }} type="button">Next</button>
-            </div>
-          </footer>
-        </section>
-      </section>
-    </main>
-  );
+          {preview.invalidRows > 0 && <p className="cc-import-help">Invalid and duplicate rows will be excluded.</p>}
+          <div className="cc-preview-rows">{visiblePreview.map((row) => <article key={row.rowNumber}
+            className={`cc-preview-row ${row.valid ? "is-valid" : "is-invalid"}`}>
+            <strong>Row {row.rowNumber} · {row.valid ? "Valid" : row.duplicate ? "Duplicate" : "Invalid"}</strong>
+            <p>{row.name || "—"} · Bib {row.bibNumber || "—"}</p>
+            <p>{row.major || "—"} · {row.category || "—"}</p>
+            {row.errors.length > 0 && <ul>{row.errors.map((message, index) => <li key={index}>{message}</li>)}</ul>}
+          </article>)}</div>
+          {previewPages > 1 && <div className="cc-pagination"><span>Preview page {previewPage} of {previewPages}</span><div>
+            <button className="cc-secondary" type="button" disabled={previewPage <= 1} onClick={() => setPreviewPage((value) => value - 1)}>Previous</button>
+            <button className="cc-secondary" type="button" disabled={previewPage >= previewPages} onClick={() => setPreviewPage((value) => value + 1)}>Next</button>
+          </div></div>}
+          {preview.batchId && preview.validRows > 0 && <button className="cc-primary" type="button" disabled={importing}
+            onClick={() => setConfirmOpen(true)}>{importing ? "Importing…" : `Confirm import of ${preview.validRows} records`}</button>}
+        </section>}
+      </div>
+    </FormDrawer>}
+    {confirmOpen && preview && <ConfirmDialog title="Confirm contestant import" onCancel={() => setConfirmOpen(false)}
+      onConfirm={() => void handleConfirmImport()}>
+      Import {preview.validRows} valid records? {preview.invalidRows} invalid rows will be excluded.
+    </ConfirmDialog>}
+  </AdminLayout>;
 }

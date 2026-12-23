@@ -1,19 +1,20 @@
-import { useState } from "react";
-import type { FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
+import { CrownCrest, IconVerifiedUser } from "../components/icons/StitchIcons";
 import { loginStudent } from "../services/auth";
 
 export function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [rollNumber, setRollNumber] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
-  const [message, setMessage] = useState(
-    searchParams.get("registered") === "1"
-      ? "Account created. Sign in to continue."
-      : "",
-  );
+  const [message, setMessage] = useState(() => {
+    if (searchParams.get("verified") === "1") return "Email verified. Sign in to continue.";
+    if (searchParams.get("reset") === "1") return "Password updated. Sign in with your new password.";
+    if (searchParams.get("registered") === "1") return "Account created. Sign in to continue.";
+    return "";
+  });
   const [submitting, setSubmitting] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -22,12 +23,12 @@ export function LoginPage() {
     setMessage("");
     setSubmitting(true);
     try {
-      const user = await loginStudent({ rollNumber, password });
+      const user = await loginStudent({ email, password });
       if (user.role === "ADMIN" || user.role === "SUPER_ADMIN") {
-        navigate("/admin/majors");
+        navigate("/admin/dashboard");
         return;
       }
-      navigate("/vote/round-1");
+      navigate("/vote");
     } catch (requestError: unknown) {
       setError(
         requestError instanceof Error
@@ -41,60 +42,83 @@ export function LoginPage() {
 
   return (
     <main className="auth-page">
-      <Link className="auth-back" to="/" aria-label="Back to Campus Crown home">
-        <span aria-hidden="true">←</span> Campus Crown
-      </Link>
-      <section className="auth-card auth-card-compact" aria-labelledby="login-heading">
-        <p className="auth-kicker">WELCOME BACK</p>
-        <h1 id="login-heading">Sign in</h1>
-        <p className="auth-description">
-          Use your student roll number and password to continue.
-        </p>
-
-        <form className="auth-form" onSubmit={handleSubmit}>
-          <label>
-            Roll number
-            <input
-              autoComplete="username"
-              maxLength={100}
-              name="roll_number"
-              onChange={(event) => setRollNumber(event.target.value)}
-              required
-              value={rollNumber}
-            />
-          </label>
-          <label>
-            Password
-            <input
-              autoComplete="current-password"
-              maxLength={128}
-              name="password"
-              onChange={(event) => setPassword(event.target.value)}
-              required
-              type="password"
-              value={password}
-            />
-          </label>
-
-          {error && (
-            <p className="auth-message error-text" role="alert">
-              {error}
+      <div className="auth-inner">
+        <div className="auth-main-stack">
+          <section className="auth-hero" aria-labelledby="login-heading">
+            <div className="auth-seal" aria-hidden="true">
+              <CrownCrest width={30} height={30} />
+            </div>
+            <h1 id="login-heading">King &amp; Queen Selection</h1>
+            <p className="auth-description">
+              Sign in with your email and password to cast your anonymous vote.
             </p>
-          )}
-          {message && (
-            <p className="auth-message success-text" role="status">
-              {message}
-            </p>
-          )}
-          <button className="auth-submit" disabled={submitting} type="submit">
-            {submitting ? "Signing in…" : "Sign in"}
-          </button>
-        </form>
+          </section>
 
-        <p className="auth-switch">
-          New to Campus Crown? <Link to="/register">Create a student account</Link>
-        </p>
-      </section>
+          <section className="auth-card auth-card-compact">
+            <form className="auth-form" onSubmit={(e) => void handleSubmit(e)}>
+              <label>
+                Email
+                <input
+                  autoComplete="email"
+                  inputMode="email"
+                  maxLength={255}
+                  name="email"
+                  placeholder="Enter your email"
+                  onChange={(event) => setEmail(event.target.value)}
+                  required
+                  type="email"
+                  value={email}
+                />
+              </label>
+
+              <label>
+                Password
+                <input
+                  autoComplete="current-password"
+                  maxLength={128}
+                  name="password"
+                  placeholder="Enter your password"
+                  onChange={(event) => setPassword(event.target.value)}
+                  required
+                  type="password"
+                  value={password}
+                />
+              </label>
+
+              <div className="auth-forgot-row">
+                <Link to="/forgot-password">Forgot Password?</Link>
+              </div>
+
+              {error && (
+                <p className="auth-message error-text" role="alert">
+                  {error}
+                </p>
+              )}
+              {message && (
+                <p className="auth-message success-text" role="status">
+                  {message}
+                </p>
+              )}
+
+              <button className="auth-submit" disabled={submitting} type="submit">
+                {submitting ? "Signing in…" : "Login"}
+              </button>
+            </form>
+          </section>
+
+          <p className="auth-switch" style={{ margin: 0 }}>
+            New student? <Link to="/register">Verify &amp; Register</Link>
+          </p>
+          <p className="auth-switch" style={{ margin: "-12px 0 0", fontSize: 12 }}>
+            Administrator? <Link to="/admin/login">Admin Sign In</Link>
+          </p>
+        </div>
+
+        <footer className="auth-footer-note">
+          <IconVerifiedUser width={16} height={16} />
+          <span>One verified ballot per voter • Anonymous ballot</span>
+        </footer>
+      </div>
     </main>
   );
 }

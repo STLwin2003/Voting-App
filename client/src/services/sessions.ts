@@ -12,7 +12,7 @@ function isSession(value: unknown): value is VotingSession {
     typeof value.eventId === "string" &&
     typeof value.eventName === "string" &&
     typeof value.name === "string" &&
-    (value.type === "ROUND_1" || value.type === "ROUND_2" || value.type === "TIE_BREAK") &&
+    (value.type === "ROUND_1" || value.type === "ROUND_2" || value.type === "TIE_BREAK" || value.type === "ROUND_2_RUNOFF") &&
     typeof value.durationSeconds === "number" &&
     ["DRAFT", "READY", "RUNNING", "PAUSED", "COMPLETED", "CANCELLED"].includes(String(value.status)) &&
     typeof value.remainingMs === "number" &&
@@ -86,7 +86,7 @@ export async function listSessions(input: {
   return { sessions: body.sessions, pagination: body.pagination as SessionPage["pagination"] };
 }
 
-export type SessionTypeFilter = "all" | "ROUND_1" | "ROUND_2" | "TIE_BREAK";
+export type SessionTypeFilter = "all" | "ROUND_1" | "ROUND_2" | "TIE_BREAK" | "ROUND_2_RUNOFF";
 export type SessionStatusFilter = "all" | "DRAFT" | "READY" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELLED";
 
 export async function getSession(id: string): Promise<VotingSession> {

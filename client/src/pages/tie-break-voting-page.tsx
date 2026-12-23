@@ -73,7 +73,7 @@ function TieBreakVotingContent() {
 
   const session = sessions.find((row) => row.id === selected);
   return <main className="admin-shell">
-    <header className="admin-topbar"><Link className="admin-brand" to="/">Voting System</Link><nav className="student-voting-nav"><Link to="/vote/round-1">Round 1</Link><Link to="/vote/round-2">Round 2</Link><Link aria-current="page" to="/vote/tie-break">Tie-break</Link></nav></header>
+      <header className="admin-topbar"><Link className="admin-brand" to="/">Voting System</Link><nav className="student-voting-nav"><Link to="/vote/round-1">Round 1</Link><Link to="/vote/round-2">Round 2</Link><Link aria-current="page" to="/vote/tie-break">Tie-break</Link><Link to="/vote/round-2-runoff">Round 2 Runoff</Link></nav></header>
     <section className="admin-content"><div className="admin-heading-row"><div><p className="admin-eyebrow">STUDENT VOTING</p><h1>Tie-break vote</h1><p className="admin-description">Choose one eligible contestant in the tied category. Your vote cannot be changed after submission.</p></div></div>
       {error && <div role="alert" className="round-two-error"><p>{error}</p><button type="button" onClick={() => setReload((n) => n + 1)}>Retry</button></div>}
       {notice && <p role="status" className="round-two-deadline">{notice}</p>}

@@ -1,6 +1,8 @@
 import { config } from "../lib/config";
 import { getAccessToken } from "./auth";
 import type {
+  MajorBadgeStyle,
+  MajorCandidateInput,
   ManagedMajor,
   MajorPage,
   MajorStatusFilter,
@@ -10,6 +12,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function isCandidateSummary(value: unknown): boolean {
+  return (
+    value === null ||
+    (isRecord(value) &&
+      typeof value.id === "string" &&
+      typeof value.name === "string" &&
+      typeof value.bibNumber === "string")
+  );
+}
+
 function isMajor(value: unknown): value is ManagedMajor {
   return (
     isRecord(value) &&
@@ -17,6 +29,13 @@ function isMajor(value: unknown): value is ManagedMajor {
     typeof value.name === "string" &&
     typeof value.code === "string" &&
     typeof value.isActive === "boolean" &&
+    (value.badgeStyle === undefined ||
+      value.badgeStyle === "gold" ||
+      value.badgeStyle === "navy" ||
+      value.badgeStyle === "emerald") &&
+    (value.registeredVoters === undefined || typeof value.registeredVoters === "number") &&
+    (value.kingCandidate === undefined || isCandidateSummary(value.kingCandidate)) &&
+    (value.queenCandidate === undefined || isCandidateSummary(value.queenCandidate)) &&
     typeof value.createdAt === "string" &&
     typeof value.updatedAt === "string"
   );
@@ -90,7 +109,13 @@ async function readMajorResponse(bodyPromise: Promise<unknown>): Promise<Managed
   return body.major;
 }
 
-export function createMajor(input: { name: string; code: string }): Promise<ManagedMajor> {
+export function createMajor(input: {
+  name: string;
+  code: string;
+  badgeStyle?: MajorBadgeStyle;
+  kingCandidate?: MajorCandidateInput | null;
+  queenCandidate?: MajorCandidateInput | null;
+}): Promise<ManagedMajor> {
   return readMajorResponse(
     request("/majors", {
       method: "POST",
@@ -101,7 +126,13 @@ export function createMajor(input: { name: string; code: string }): Promise<Mana
 
 export function updateMajor(
   id: string,
-  input: { name: string; code: string },
+  input: {
+    name?: string;
+    code?: string;
+    badgeStyle?: MajorBadgeStyle;
+    kingCandidate?: MajorCandidateInput | null;
+    queenCandidate?: MajorCandidateInput | null;
+  },
 ): Promise<ManagedMajor> {
   return readMajorResponse(
     request(`/majors/${encodeURIComponent(id)}`, {
@@ -118,4 +149,10 @@ export function setMajorActive(id: string, isActive: boolean): Promise<ManagedMa
       body: JSON.stringify({ is_active: isActive }),
     }),
   );
+}
+
+export async function deleteMajor(id: string): Promise<void> {
+  await request(`/majors/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
 }

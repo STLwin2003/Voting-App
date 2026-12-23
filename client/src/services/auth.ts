@@ -3,6 +3,8 @@ import type { AuthUser, MajorOption } from "../types/auth";
 
 let accessToken: string | undefined;
 let authenticatedUser: AuthUser | undefined;
+let sessionRestored = false;
+let sessionRestorePromise: Promise<AuthUser | undefined> | undefined;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -13,12 +15,24 @@ function isAuthUser(value: unknown): value is AuthUser {
     isRecord(value) &&
     typeof value.id === "string" &&
     typeof value.name === "string" &&
-    typeof value.majorId === "string" &&
-    typeof value.rollNumber === "string" &&
+    (value.email === undefined || value.email === null || typeof value.email === "string") &&
+    (typeof value.majorId === "string" || value.majorId === null) &&
+    (typeof value.rollNumber === "string" || value.rollNumber === null) &&
+    (value.departmentName === undefined ||
+      typeof value.departmentName === "string" ||
+      value.departmentName === null) &&
+    (value.position === undefined ||
+      typeof value.position === "string" ||
+      value.position === null) &&
     (value.role === "STUDENT" ||
+      value.role === "STAFF" ||
       value.role === "ADMIN" ||
       value.role === "SUPER_ADMIN") &&
-    (value.status === "ACTIVE" || value.status === "SUSPENDED")
+    (value.adminPermission === undefined ||
+      value.adminPermission === null ||
+      value.adminPermission === "READ" ||
+      value.adminPermission === "READ_WRITE") &&
+    (value.status === "ACTIVE" || value.status === "PENDING" || value.status === "SUSPENDED")
   );
 }
 
@@ -59,16 +73,18 @@ export async function listActiveMajors(): Promise<MajorOption[]> {
 }
 
 export async function registerStudent(input: {
+  email: string;
   name: string;
   majorId: string;
   rollNumber: string;
   password: string;
-}): Promise<AuthUser> {
+}): Promise<{ user: AuthUser; verificationEmailSent: boolean }> {
   const response = await fetch(`${config.apiBaseUrl}/auth/register`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      email: input.email,
       name: input.name,
       major_id: input.majorId,
       roll_number: input.rollNumber,
@@ -79,11 +95,14 @@ export async function registerStudent(input: {
   if (!isRecord(body) || !isAuthUser(body.user)) {
     throw new Error("Registration response was invalid");
   }
-  return body.user;
+  return {
+    user: body.user,
+    verificationEmailSent: Boolean(body.verificationEmailSent),
+  };
 }
 
 export async function loginStudent(input: {
-  rollNumber: string;
+  email: string;
   password: string;
 }): Promise<AuthUser> {
   const response = await fetch(`${config.apiBaseUrl}/auth/login`, {
@@ -91,7 +110,7 @@ export async function loginStudent(input: {
     credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      roll_number: input.rollNumber,
+      email: input.email,
       password: input.password,
     }),
   });
@@ -105,7 +124,144 @@ export async function loginStudent(input: {
   }
   accessToken = body.accessToken;
   authenticatedUser = body.user;
+  sessionRestored = true;
   return body.user;
+}
+
+export async function loginAdmin(input: {
+  name: string;
+  password: string;
+  rememberMe: boolean;
+}): Promise<AuthUser> {
+  const response = await fetch(`${config.apiBaseUrl}/auth/admin/login`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: input.name,
+      password: input.password,
+      rememberMe: input.rememberMe,
+    }),
+  });
+  const body = await readResponse(response);
+  if (
+    !isRecord(body) ||
+    typeof body.accessToken !== "string" ||
+    !isAuthUser(body.user)
+  ) {
+    throw new Error("Admin login response was invalid");
+  }
+  accessToken = body.accessToken;
+  authenticatedUser = body.user;
+  sessionRestored = true;
+  return body.user;
+}
+
+export function restoreAuthSession(): Promise<AuthUser | undefined> {
+  if (sessionRestored) return Promise.resolve(authenticatedUser);
+  if (sessionRestorePromise) return sessionRestorePromise;
+  sessionRestorePromise = fetch(`${config.apiBaseUrl}/auth/refresh`, {
+    method: "POST",
+    credentials: "include",
+  })
+    .then(async (response) => {
+      if (!response.ok) {
+        clearAccessToken();
+        return undefined;
+      }
+      const body: unknown = await response.json().catch(() => undefined);
+      if (
+        !isRecord(body) ||
+        typeof body.accessToken !== "string" ||
+        !isAuthUser(body.user)
+      ) {
+        clearAccessToken();
+        return undefined;
+      }
+      accessToken = body.accessToken;
+      authenticatedUser = body.user;
+      return body.user;
+    })
+    .catch(() => {
+      clearAccessToken();
+      return undefined;
+    })
+    .finally(() => {
+      sessionRestored = true;
+      sessionRestorePromise = undefined;
+    });
+  return sessionRestorePromise;
+}
+
+export async function logoutSession(): Promise<void> {
+  try {
+    await fetch(`${config.apiBaseUrl}/auth/logout`, {
+      method: "POST",
+      credentials: "include",
+    });
+  } catch {
+    // Still clear client-side state even if network request fails
+  } finally {
+    clearAccessToken();
+    sessionRestored = true;
+  }
+}
+
+export async function forgotPassword(email: string): Promise<string> {
+  const response = await fetch(`${config.apiBaseUrl}/auth/forgot-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  const body = await readResponse(response);
+  return isRecord(body) && typeof body.message === "string"
+    ? body.message
+    : "Verification code requested.";
+}
+
+export async function sendVerificationOtp(email: string): Promise<string> {
+  const response = await fetch(`${config.apiBaseUrl}/auth/send-verification-otp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  const body = await readResponse(response);
+  return isRecord(body) && typeof body.message === "string"
+    ? body.message
+    : "Verification code requested.";
+}
+
+export async function verifyOtp(input: {
+  email: string;
+  code: string;
+  purpose: "EMAIL_VERIFY" | "PASSWORD_RESET";
+}): Promise<{ verified?: boolean; resetToken?: string }> {
+  const response = await fetch(`${config.apiBaseUrl}/auth/verify-otp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const body = await readResponse(response);
+  if (!isRecord(body)) throw new Error("Invalid verification response");
+  return {
+    ...(typeof body.verified === "boolean" ? { verified: body.verified } : {}),
+    ...(typeof body.resetToken === "string" ? { resetToken: body.resetToken } : {}),
+  };
+}
+
+export async function resetPassword(input: {
+  resetToken: string;
+  newPassword: string;
+}): Promise<string> {
+  const response = await fetch(`${config.apiBaseUrl}/auth/reset-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const body = await readResponse(response);
+  return isRecord(body) && typeof body.message === "string"
+    ? body.message
+    : "Password updated.";
 }
 
 export function getAccessToken(): string | undefined {
@@ -119,4 +275,16 @@ export function clearAccessToken(): void {
 
 export function getAuthenticatedUser(): AuthUser | undefined {
   return authenticatedUser;
+}
+
+export function updateAuthenticatedUser(user: AuthUser): void {
+  if (authenticatedUser?.id === user.id) {
+    authenticatedUser = user;
+  }
+}
+
+export function canAdminWrite(user: AuthUser | undefined): boolean {
+  if (!user) return false;
+  if (user.role === "SUPER_ADMIN") return true;
+  return user.role === "ADMIN" && user.adminPermission === "READ_WRITE";
 }
