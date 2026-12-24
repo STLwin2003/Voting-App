@@ -1,7 +1,9 @@
 import type { RequestHandler } from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
+import { parseOptionalSmtpEnvironment } from "../config/mongo.js";
 import { ActivityLogModel, SystemSettingsModel, type ISystemSettings } from "../models/index.js";
+import { emitElectionUpdated } from "../realtime/socket.js";
 import { getOrCreateSettings } from "../services/settings.service.js";
 import { HttpError } from "../utils/http-error.js";
 
@@ -26,7 +28,7 @@ export const getSettings: RequestHandler = async (_req, res) => {
       votingSystemLocked: s.votingSystemLocked,
       updatedBy: s.updatedBy ? s.updatedBy.toString() : null,
       updatedAt: s.updatedAt.toISOString(),
-      emailOtpEnabled: Boolean(process.env.SMTP_HOST?.trim()),
+      emailOtpEnabled: parseOptionalSmtpEnvironment() !== null,
       enforceOneVotePerEmailSupported: true,
     },
   });
@@ -55,6 +57,7 @@ export const updateSettings: RequestHandler = async (req, res) => {
     sessionId: null,
     at: new Date(),
   });
+  emitElectionUpdated("settings_updated");
   res.json({
     success: true,
     settings: {
@@ -64,7 +67,7 @@ export const updateSettings: RequestHandler = async (req, res) => {
       votingSystemLocked: updated.votingSystemLocked,
       updatedBy: updated.updatedBy ? updated.updatedBy.toString() : null,
       updatedAt: updated.updatedAt.toISOString(),
-      emailOtpEnabled: Boolean(process.env.SMTP_HOST?.trim()),
+      emailOtpEnabled: parseOptionalSmtpEnvironment() !== null,
       enforceOneVotePerEmailSupported: true,
     },
   });

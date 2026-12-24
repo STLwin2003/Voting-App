@@ -8,6 +8,8 @@ import {
   createSession,
   createSessionTransitionHandler,
   deleteEvent,
+  deleteSession,
+  endEvent,
   getControl,
   getSessionResults,
   listEventCandidates,
@@ -16,6 +18,7 @@ import {
   overrideTieWinner,
   previewMajorEventImport,
   refreshResults,
+  startEvent,
   updateEvent,
   uploadMajorEventCsv,
 } from "../controllers/election.controller.js";
@@ -31,6 +34,7 @@ import {
   requireSuperAdmin,
   requireVoter,
 } from "../middleware/auth.middleware.js";
+import { ballotLimiter } from "../middleware/rate-limit.js";
 
 export function createElectionRouter() {
   const router = Router();
@@ -41,6 +45,8 @@ export function createElectionRouter() {
   router.post("/events/candidates/import/preview", ...requireAdminWrite, uploadMajorEventCsv, previewMajorEventImport);
   router.post("/events", ...requireAdminWrite, createEvent);
   router.patch("/events/:eventId", ...requireAdminWrite, updateEvent);
+  router.post("/events/:eventId/start", ...requireAdminWrite, startEvent);
+  router.post("/events/:eventId/end", ...requireAdminWrite, endEvent);
   router.delete("/events/:eventId", ...requireAdminWrite, deleteEvent);
   router.get("/events/:eventId/candidates", ...requireAdmin, listEventCandidates);
   router.post("/events/:eventId/candidates/import/confirm", ...requireAdminWrite, confirmMajorEventImport);
@@ -57,6 +63,7 @@ export function createElectionRouter() {
     );
   }
   router.post("/sessions/:sessionId/archive-reset", ...requireSuperAdmin, archiveResetSession);
+  router.delete("/sessions/:sessionId", ...requireAdminWrite, deleteSession);
 
   // Results & tie resolution
   router.post("/sessions/:sessionId/results/refresh", ...requireAdminWrite, refreshResults);
@@ -68,7 +75,7 @@ export function createElectionRouter() {
   router.get("/voter/sessions", ...requireVoter, listVoterSessions);
   router.get("/voter/sessions/:sessionId/candidates", ...requireVoter, listVoterCandidates);
   router.get("/voter/sessions/:sessionId/participation", ...requireVoter, getVoterParticipation);
-  router.post("/voter/sessions/:sessionId/ballots", ...requireVoter, submitBallot);
+  router.post("/voter/sessions/:sessionId/ballots", ...requireVoter, ballotLimiter, submitBallot);
 
   return router;
 }

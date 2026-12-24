@@ -9,6 +9,8 @@ export type ResolutionMethod = "DIRECT" | "ADMIN_TIE_OVERRIDE";
 export interface IParticipation {
   _id: Types.ObjectId;
   sessionId: Types.ObjectId;
+  eventId?: Types.ObjectId | null;
+  roundNumber?: number | null;
   voterId: Types.ObjectId;
   voterEmailNormalized: string;
   voterMajorId: Types.ObjectId | null;
@@ -19,6 +21,8 @@ export interface IParticipation {
 const participationSchema = new Schema<IParticipation>(
   {
     sessionId: { type: Schema.Types.ObjectId, ref: "VotingSession", required: true, index: true },
+    eventId: { type: Schema.Types.ObjectId, ref: "VotingEvent", default: null, index: true },
+    roundNumber: { type: Number, default: 1, min: 1 },
     voterId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
     voterEmailNormalized: { type: String, required: true, lowercase: true, trim: true },
     voterMajorId: { type: Schema.Types.ObjectId, ref: "Major", default: null },
@@ -29,6 +33,26 @@ const participationSchema = new Schema<IParticipation>(
 );
 participationSchema.index({ sessionId: 1, voterId: 1 }, { unique: true });
 participationSchema.index({ sessionId: 1, voterEmailNormalized: 1 }, { unique: true });
+participationSchema.index(
+  { eventId: 1, roundNumber: 1, voterId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      eventId: { $type: "objectId" },
+      roundNumber: { $type: "number" },
+    },
+  },
+);
+participationSchema.index(
+  { eventId: 1, roundNumber: 1, voterEmailNormalized: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      eventId: { $type: "objectId" },
+      roundNumber: { $type: "number" },
+    },
+  },
+);
 
 /**
  * Anonymous ballot envelope — intentionally omits voterId, email, and timestamps
@@ -57,6 +81,10 @@ const ballotSchema = new Schema<IBallot>(
   },
   { timestamps: false, versionKey: false },
 );
+ballotSchema.index({ sessionId: 1, kingContestantId: 1 });
+ballotSchema.index({ sessionId: 1, queenContestantId: 1 });
+ballotSchema.index({ sessionId: 1, kingMajorId: 1 });
+ballotSchema.index({ sessionId: 1, queenMajorId: 1 });
 
 export interface IResultScope {
   _id: Types.ObjectId;

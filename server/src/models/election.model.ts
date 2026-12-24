@@ -5,7 +5,7 @@ import { getOrCreateModel } from "./model-helper.js";
 export type ElectionMode = "BY_MAJOR" | "WHOLE";
 export type EventStatus = "DRAFT" | "ACTIVE" | "COMPLETED" | "ARCHIVED";
 export type SessionStatus = "DRAFT" | "READY" | "RUNNING" | "PAUSED" | "COMPLETED" | "CANCELLED";
-export type SessionInputType = "MANUAL_NUMBER" | "MAJOR_SELECTION" | "CANDIDATE_LIST";
+export type SessionInputType = "MAJOR_SELECTION" | "CANDIDATE_LIST";
 
 export interface ICandidateSnapshot {
   contestantId: Types.ObjectId;
@@ -64,6 +64,9 @@ export interface IVotingEvent {
   queenMinBib: number | null;
   queenMaxBib: number | null;
   defaultDurationSeconds: number;
+  startDate?: Date | null;
+  endDate?: Date | null;
+  currentRound: number;
   status: EventStatus;
   candidateIds: Types.ObjectId[];
   importedCandidates: ICandidateSnapshot[];
@@ -79,14 +82,17 @@ const votingEventSchema = new Schema<IVotingEvent>(
     electionMode: { type: String, enum: ["BY_MAJOR", "WHOLE"], required: true, index: true },
     sessionInputType: {
       type: String,
-      enum: ["MANUAL_NUMBER", "MAJOR_SELECTION", "CANDIDATE_LIST"],
-      default: "MANUAL_NUMBER",
+      enum: ["MAJOR_SELECTION", "CANDIDATE_LIST"],
+      default: "CANDIDATE_LIST",
     },
     kingMinBib: { type: Number, default: 1 },
     kingMaxBib: { type: Number, default: 20 },
     queenMinBib: { type: Number, default: 1 },
     queenMaxBib: { type: Number, default: 20 },
     defaultDurationSeconds: { type: Number, required: true, min: 60, max: 43_200, default: 7200 },
+    startDate: { type: Date, default: null },
+    endDate: { type: Date, default: null },
+    currentRound: { type: Number, required: true, min: 1, default: 1 },
     status: { type: String, enum: ["DRAFT", "ACTIVE", "COMPLETED", "ARCHIVED"], default: "DRAFT", index: true },
     candidateIds: [{ type: Schema.Types.ObjectId, ref: "Contestant" }],
     importedCandidates: { type: [candidateSnapshotSchema], default: [] },
@@ -94,10 +100,12 @@ const votingEventSchema = new Schema<IVotingEvent>(
   },
   { timestamps: true, versionKey: false },
 );
+votingEventSchema.index({ status: 1, endDate: 1 });
 
 export interface IVotingSession {
   _id: Types.ObjectId;
   eventId: Types.ObjectId;
+  roundNumber: number;
   name: string;
   electionMode: ElectionMode;
   status: SessionStatus;
@@ -117,6 +125,7 @@ export interface IVotingSession {
 const votingSessionSchema = new Schema<IVotingSession>(
   {
     eventId: { type: Schema.Types.ObjectId, ref: "VotingEvent", required: true, index: true },
+    roundNumber: { type: Number, required: true, min: 1, default: 1 },
     name: { type: String, required: true, trim: true, maxlength: 255 },
     electionMode: { type: String, enum: ["BY_MAJOR", "WHOLE"], required: true, index: true },
     status: {
@@ -137,6 +146,8 @@ const votingSessionSchema = new Schema<IVotingSession>(
   },
   { timestamps: true, versionKey: false },
 );
+votingSessionSchema.index({ status: 1, deadlineAt: 1 });
+votingSessionSchema.index({ eventId: 1, createdAt: -1 });
 
 export const VotingEventModel: Model<IVotingEvent> = getOrCreateModel<IVotingEvent>(
   "VotingEvent",

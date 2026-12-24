@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import type { Request, Response } from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ActivityLogModel, VotingEventModel } from "../models/index.js";
+import { ActivityLogModel, VotingEventModel, VotingSessionModel } from "../models/index.js";
 import {
   assertMajorMinimumCandidates,
   buildMajorCsvStats,
@@ -10,10 +10,7 @@ import {
   mergeMajorCsvCandidates,
   storeMajorCategoryImportBatch,
 } from "../services/election.service.js";
-import {
-  MIN_CANDIDATES_PER_GENDER_MAJOR,
-  parseMajorCategoryCsv,
-} from "../utils/contestants.csv.js";
+import { parseMajorCategoryCsv } from "../utils/contestants.csv.js";
 import { createEvent } from "./election.controller.js";
 
 const noopNext = () => undefined;
@@ -45,7 +42,7 @@ function makeCsv(boyCount: number, girlCount: number, prefix = "CEIT"): Buffer {
   return Buffer.from(lines.join("\n"), "utf-8");
 }
 
-describe("per-major category CSV import and 15+ per-gender enforcement", () => {
+describe("major category CSV import without target major selection or row limits", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
@@ -57,54 +54,86 @@ describe("per-major category CSV import and 15+ per-gender enforcement", () => {
   const ceit = { id: new mongoose.Types.ObjectId().toString(), code: "CEIT", name: "Computer Engineering & IT" };
   const ec = { id: new mongoose.Types.ObjectId().toString(), code: "EC", name: "Electronic Engineering" };
 
-  it("parses a single CSV per major and validates minimum 15 Boys & 15 Girls", () => {
-    const shortPreview = parseMajorCategoryCsv(makeCsv(14, 15, "CEIT"), ceit, [ec], "ceit_short.csv");
-    expect(shortPreview.boyCount).toBe(14);
-    expect(shortPreview.girlCount).toBe(15);
-    expect(shortPreview.minimumPerGender).toBe(MIN_CANDIDATES_PER_GENDER_MAJOR);
-    expect(shortPreview.meetsMinimum).toBe(false);
-    expect(shortPreview.invalidRows).toBe(0);
+  it("derives majors from Roll No. or Major column with no minimum row count", () => {
+    const smallPreview = parseMajorCategoryCsv(makeCsv(2, 1, "CEIT"), [ceit, ec], [], "ceit_small.csv");
+    expect(smallPreview.boyCount).toBe(2);
+    expect(smallPreview.girlCount).toBe(1);
+    expect(smallPreview.invalidRows).toBe(0);
+    expect(smallPreview.filename).toBe("ceit_small.csv");
+    expect(smallPreview.majorStats).toEqual([
+      {
+        majorId: ceit.id,
+        majorCode: "CEIT",
+        majorName: ceit.name,
+        boyCount: 2,
+        girlCount: 1,
+      },
+    ]);
 
-    const validPreview = parseMajorCategoryCsv(makeCsv(18, 16, "CEIT"), ceit, [ec], "ceit_full.csv");
-    expect(validPreview.boyCount).toBe(18);
-    expect(validPreview.girlCount).toBe(16);
-    expect(validPreview.meetsMinimum).toBe(true);
-    expect(validPreview.filename).toBe("ceit_full.csv");
+    const mixedCsv = Buffer.from(
+      [
+        "Serial No.,Roll No.,Name,Gender,Major",
+        "1,IV.CEIT-1,Boy One,Boy,",
+        "1,IV.EC-1,Girl One,Girl,",
+        "2,2026-009,Boy Two,Boy,EC",
+      ].join("\n"),
+      "utf-8",
+    );
+    const mixedPreview = parseMajorCategoryCsv(mixedCsv, [ceit, ec], [], "mixed.csv");
+    expect(mixedPreview.validRows).toBe(3);
+    expect(mixedPreview.invalidRows).toBe(0);
+    expect(mixedPreview.majorStats).toEqual([
+      { majorId: ceit.id, majorCode: "CEIT", majorName: ceit.name, boyCount: 1, girlCount: 0 },
+      { majorId: ec.id, majorCode: "EC", majorName: ec.name, boyCount: 1, girlCount: 1 },
+    ]);
   });
 
-  it("flags wrong-major roll numbers, invalid genders, and duplicates", () => {
+  it("accepts more than 5000 rows without a maximum row restriction", () => {
+    const lines = ["Serial No.,Roll No.,Name,Gender"];
+    for (let i = 1; i <= 5_001; i += 1) {
+      lines.push(`${i},IV.CEIT-${i},Candidate ${i},${i % 2 === 0 ? "Girl" : "Boy"}`);
+    }
+    const preview = parseMajorCategoryCsv(
+      Buffer.from(lines.join("\n"), "utf-8"),
+      [ceit, ec],
+      [],
+      "large.csv",
+    );
+    expect(preview.totalRows).toBe(5_001);
+    expect(preview.validRows).toBe(5_001);
+    expect(preview.invalidRows).toBe(0);
+  });
+
+  it("flags unresolved majors, invalid genders, and duplicates", () => {
     const csv = Buffer.from(
       [
         "Serial No.,Roll No.,Name,Gender",
         "1,IV.CEIT-1,Aung,Boy",
-        "1,IV.EC-2,Wrong Major,Boy",
+        "1,2026-999,No Major,Boy",
         "2,IV.CEIT-3,Bad Gender,Other",
         "1,IV.CEIT-1,Dup Roll,Girl",
         "2,IV.CEIT-4,Ok Girl,Queen",
       ].join("\n"),
       "utf-8",
     );
-    const preview = parseMajorCategoryCsv(csv, ceit, [ec], "bad.csv");
+    const preview = parseMajorCategoryCsv(csv, [ceit], [ec], "bad.csv");
     expect(preview.validRows).toBe(1);
-    expect(preview.rows[1]?.errors[0]).toMatch(/does not match target major CEIT/i);
+    expect(preview.rows[1]?.errors[0]).toMatch(/Could not derive an active major/i);
     expect(preview.rows[2]?.errors[0]).toMatch(/Boy\/King or Girl\/Queen/i);
     expect(preview.rows[0]?.duplicate).toBe(true);
     expect(preview.rows[3]?.duplicate).toBe(true);
   });
 
-  it("replaces only the target major when merging and blocks cross-major duplicate rolls", () => {
-    const ceitRows = parseMajorCategoryCsv(makeCsv(15, 15, "CEIT"), ceit, [ec]).normalizedRecords;
-    const ecRows = parseMajorCategoryCsv(makeCsv(15, 15, "EC"), ec, [ceit]).normalizedRecords;
+  it("replaces only majors present in the uploaded batch and blocks cross-major duplicate rolls", () => {
+    const ceitRows = parseMajorCategoryCsv(makeCsv(2, 2, "CEIT"), [ceit, ec]).normalizedRecords;
+    const ecRows = parseMajorCategoryCsv(makeCsv(2, 2, "EC"), [ceit, ec]).normalizedRecords;
 
-    const initial = mergeMajorCsvCandidates([], [
-      { majorId: ceit.id, rows: ceitRows },
-      { majorId: ec.id, rows: ecRows },
-    ]);
-    expect(initial).toHaveLength(60);
+    const initial = mergeMajorCsvCandidates([], [{ rows: ceitRows }, { rows: ecRows }]);
+    expect(initial).toHaveLength(8);
 
-    const updatedCeitRows = parseMajorCategoryCsv(makeCsv(16, 16, "CEIT"), ceit, [ec]).normalizedRecords;
-    const merged = mergeMajorCsvCandidates(initial, [{ majorId: ceit.id, rows: updatedCeitRows }]);
-    expect(merged).toHaveLength(62);
+    const updatedCeitRows = parseMajorCategoryCsv(makeCsv(3, 3, "CEIT"), [ceit, ec]).normalizedRecords;
+    const merged = mergeMajorCsvCandidates(initial, [{ rows: updatedCeitRows }]);
+    expect(merged).toHaveLength(10);
     expect(() => assertMajorMinimumCandidates(merged)).not.toThrow();
 
     const stats = buildMajorCsvStats(merged, [
@@ -112,51 +141,35 @@ describe("per-major category CSV import and 15+ per-gender enforcement", () => {
         majorId: new mongoose.Types.ObjectId(ceit.id),
         majorCode: "CEIT",
         filename: "ceit_v2.csv",
-        boyCount: 16,
-        girlCount: 16,
+        boyCount: 3,
+        girlCount: 3,
         uploadedAt: new Date(),
       },
     ]);
     expect(stats.find((s) => s.majorCode === "CEIT")).toMatchObject({
-      boyCount: 16,
-      girlCount: 16,
+      boyCount: 3,
+      girlCount: 3,
       filename: "ceit_v2.csv",
       meetsMinimum: true,
     });
 
     // Cross-major roll collision rejected
-    const collisionRows = [
-      { ...ecRows[0]!, rollNumber: "IV.CEIT-1" },
-    ];
-    expect(() =>
-      mergeMajorCsvCandidates(merged, [{ majorId: ec.id, rows: collisionRows }]),
-    ).toThrow(/duplicated across/i);
+    const collisionRows = [{ ...ecRows[0]!, rollNumber: "IV.CEIT-1" }];
+    expect(() => mergeMajorCsvCandidates(merged, [{ rows: collisionRows }])).toThrow(
+      /duplicated across/i,
+    );
   });
 
-  it("strictly enforces 15 Boys & 15 Girls per major in createEvent", async () => {
+  it("allows creating BY_MAJOR events with fewer than 15 Boys & 15 Girls", async () => {
     const actorId = new mongoose.Types.ObjectId().toString();
-    const shortPreview = parseMajorCategoryCsv(makeCsv(10, 12, "CEIT"), ceit, [ec], "short.csv");
-    const shortBatch = storeMajorCategoryImportBatch({
+    const smallPreview = parseMajorCategoryCsv(makeCsv(2, 3, "CEIT"), [ceit, ec], [], "small.csv");
+    const smallBatch = storeMajorCategoryImportBatch({
       actorId,
-      majorId: ceit.id,
-      majorCode: ceit.code,
-      majorName: ceit.name,
-      filename: shortPreview.filename,
-      boyCount: shortPreview.boyCount,
-      girlCount: shortPreview.girlCount,
-      rows: shortPreview.normalizedRecords,
-    });
-
-    const fullPreview = parseMajorCategoryCsv(makeCsv(15, 16, "CEIT"), ceit, [ec], "full.csv");
-    const fullBatch = storeMajorCategoryImportBatch({
-      actorId,
-      majorId: ceit.id,
-      majorCode: ceit.code,
-      majorName: ceit.name,
-      filename: fullPreview.filename,
-      boyCount: fullPreview.boyCount,
-      girlCount: fullPreview.girlCount,
-      rows: fullPreview.normalizedRecords,
+      filename: smallPreview.filename,
+      boyCount: smallPreview.boyCount,
+      girlCount: smallPreview.girlCount,
+      majorStats: smallPreview.majorStats,
+      rows: smallPreview.normalizedRecords,
     });
 
     const reqBase = {
@@ -181,30 +194,19 @@ describe("per-major category CSV import and 15+ per-gender enforcement", () => {
     };
 
     try {
-      await expect(
-        createEvent(
-          {
-            ...reqBase,
-            body: {
-              name: "Major Gala",
-              electionMode: "BY_MAJOR",
-              defaultDurationSeconds: 7200,
-              majorImportBatchIds: [shortBatch],
-            },
-          } as Request,
-          mockRes(),
-          noopNext,
-        ),
-      ).rejects.toMatchObject({ statusCode: 400 });
-
-      // Short batch remains intact after rejection
-      expect(getMajorCategoryImportBatchById(shortBatch, actorId).boyCount).toBe(10);
+      expect(getMajorCategoryImportBatchById(smallBatch, actorId).boyCount).toBe(2);
 
       const createdId = new mongoose.Types.ObjectId();
+      const createdSessionId = new mongoose.Types.ObjectId();
       const createSpy = vi.spyOn(VotingEventModel, "create").mockResolvedValue({
         _id: createdId,
         name: "Major Gala",
         electionMode: "BY_MAJOR",
+        defaultDurationSeconds: 7200,
+        status: "DRAFT",
+      } as never);
+      const sessionCreateSpy = vi.spyOn(VotingSessionModel, "create").mockResolvedValue({
+        _id: createdSessionId,
       } as never);
       vi.spyOn(ActivityLogModel, "create").mockResolvedValue({} as never);
 
@@ -216,28 +218,38 @@ describe("per-major category CSV import and 15+ per-gender enforcement", () => {
             name: "Major Gala",
             electionMode: "BY_MAJOR",
             defaultDurationSeconds: 7200,
-            majorImportBatchIds: [fullBatch],
+            majorImportBatchIds: [smallBatch],
           },
         } as Request,
         res,
         noopNext,
       );
       expect(res.statusCode).toBe(201);
+      expect(res.payload.event).toMatchObject({
+        id: createdId.toString(),
+        sessionId: createdSessionId.toString(),
+      });
+      expect(sessionCreateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventId: createdId,
+          status: "READY",
+          durationSeconds: 7200,
+        }),
+      );
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           csvFilesByMajor: [
             expect.objectContaining({
               majorCode: "CEIT",
-              filename: "full.csv",
-              boyCount: 15,
-              girlCount: 16,
+              filename: "small.csv",
+              boyCount: 2,
+              girlCount: 3,
             }),
           ],
         }),
       );
     } finally {
-      deleteMajorCategoryImportBatch(shortBatch);
-      deleteMajorCategoryImportBatch(fullBatch);
+      deleteMajorCategoryImportBatch(smallBatch);
     }
   });
 });

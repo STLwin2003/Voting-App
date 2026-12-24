@@ -8,13 +8,13 @@ import {
   VotingEventModel,
   VotingSessionModel,
   type IActivityLog,
-  type IBallot,
   type IMajor,
   type IResultScope,
   type IVotingEvent,
   type IVotingSession,
 } from "../models/index.js";
 import type { AnalyticsReport } from "../utils/analytics.types.js";
+import { aggregateSessionBallotCounts } from "./election.service.js";
 import { rankCandidates } from "./election-rules.service.js";
 
 export async function buildDashboardSnapshot(filters: {
@@ -45,27 +45,27 @@ export async function buildDashboardSnapshot(filters: {
     sessions[0] ??
     null;
 
-  const [ballots, participants, scopes] = selectedSessionDoc
+  const [ballotStats, participants, scopes] = selectedSessionDoc
     ? await Promise.all([
-        BallotModel.find({ sessionId: selectedSessionDoc._id }).lean<IBallot[]>(),
+        aggregateSessionBallotCounts(selectedSessionDoc._id),
         ParticipationModel.countDocuments({ sessionId: selectedSessionDoc._id }),
         ResultScopeModel.find({ sessionId: selectedSessionDoc._id }).lean<IResultScope[]>(),
       ])
-    : [[], 0, []];
+    : [
+        {
+          totalBallots: 0,
+          votesByCandidate: new Map<string, number>(),
+          votesByMajor: new Map<string, number>(),
+        },
+        0,
+        [],
+      ];
 
-  const votesByCandidate = new Map<string, number>();
+  const votesByCandidate = ballotStats.votesByCandidate;
   const votesByMajorMap = new Map<string, number>();
-  for (const m of majors) votesByMajorMap.set(m._id.toString(), 0);
-
-  for (const b of ballots) {
-    const kId = b.kingContestantId.toString();
-    const qId = b.queenContestantId.toString();
-    votesByCandidate.set(kId, (votesByCandidate.get(kId) ?? 0) + 1);
-    votesByCandidate.set(qId, (votesByCandidate.get(qId) ?? 0) + 1);
-    const km = b.kingMajorId.toString();
-    const qm = b.queenMajorId.toString();
-    votesByMajorMap.set(km, (votesByMajorMap.get(km) ?? 0) + 1);
-    votesByMajorMap.set(qm, (votesByMajorMap.get(qm) ?? 0) + 1);
+  for (const m of majors) {
+    const id = m._id.toString();
+    votesByMajorMap.set(id, ballotStats.votesByMajor.get(id) ?? 0);
   }
 
   const winnerIds = new Set(
@@ -164,7 +164,7 @@ export async function buildDashboardSnapshot(filters: {
     activeSession: activeSessionDoc ? toSessionSummary(activeSessionDoc) : null,
     summary: {
       registeredStudents,
-      ballotsCast: ballots.length,
+      ballotsCast: ballotStats.totalBallots,
       participants,
       turnoutPercent,
     },
@@ -225,6 +225,40 @@ export async function buildAnalyticsReport(filters: {
       }
     : null;
 
+  const sessionIds = snap.rawSessions.map((s) => s._id);
+  const [ballotCountsBySession, participantCountsBySession, scopeCountsBySession] =
+    sessionIds.length > 0
+      ? await Promise.all([
+          BallotModel.aggregate<{ _id: typeof sessionIds[number]; count: number }>([
+            { $match: { sessionId: { $in: sessionIds } } },
+            { $group: { _id: "$sessionId", count: { $sum: 1 } } },
+          ]),
+          ParticipationModel.aggregate<{ _id: typeof sessionIds[number]; count: number }>([
+            { $match: { sessionId: { $in: sessionIds } } },
+            { $group: { _id: "$sessionId", count: { $sum: 1 } } },
+          ]),
+          ResultScopeModel.aggregate<{
+            _id: typeof sessionIds[number];
+            confirmed: number;
+            tied: number;
+          }>([
+            { $match: { sessionId: { $in: sessionIds } } },
+            {
+              $group: {
+                _id: "$sessionId",
+                confirmed: { $sum: { $cond: [{ $eq: ["$status", "CONFIRMED"] }, 1, 0] } },
+                tied: { $sum: { $cond: [{ $eq: ["$status", "TIED"] }, 1, 0] } },
+              },
+            },
+          ]),
+        ])
+      : [[], [], []];
+  const ballotCountMap = new Map(ballotCountsBySession.map((r) => [r._id.toString(), r.count]));
+  const participantCountMap = new Map(participantCountsBySession.map((r) => [r._id.toString(), r.count]));
+  const scopeCountMap = new Map(
+    scopeCountsBySession.map((r) => [r._id.toString(), { confirmed: r.confirmed, tied: r.tied }]),
+  );
+
   return {
     generatedAt: new Date().toISOString(),
     filters: {
@@ -267,22 +301,25 @@ export async function buildAnalyticsReport(filters: {
         createdAt: e.createdAt,
       };
     }),
-    sessions: snap.sessions.map((s) => ({
-      id: s.id,
-      eventId: s.eventId,
-      eventName: s.eventName,
-      name: s.name,
-      type: s.type,
-      status: s.status,
-      durationSeconds: s.durationSeconds,
-      createdAt: new Date(s.createdAt),
-      startedAt: s.startedAt,
-      completedAt: s.completedAt,
-      ballotsCast: s.id === snap.selectedSession?.id ? snap.summary.ballotsCast : 0,
-      distinctParticipants: s.id === snap.selectedSession?.id ? snap.summary.participants : 0,
-      confirmedWinners: s.id === snap.selectedSession?.id ? confirmedCount : 0,
-      unresolvedTies: s.id === snap.selectedSession?.id ? tiedCount : 0,
-    })),
+    sessions: snap.sessions.map((s) => {
+      const counts = scopeCountMap.get(s.id);
+      return {
+        id: s.id,
+        eventId: s.eventId,
+        eventName: s.eventName,
+        name: s.name,
+        type: s.type,
+        status: s.status,
+        durationSeconds: s.durationSeconds,
+        createdAt: new Date(s.createdAt),
+        startedAt: s.startedAt,
+        completedAt: s.completedAt,
+        ballotsCast: ballotCountMap.get(s.id) ?? 0,
+        distinctParticipants: participantCountMap.get(s.id) ?? 0,
+        confirmedWinners: counts?.confirmed ?? 0,
+        unresolvedTies: counts?.tied ?? 0,
+      };
+    }),
     selectedSession: selectedSummary,
     availableMajors: snap.votesByMajor.map((m) => ({ majorId: m.majorId, majorName: m.majorName })),
     majorBreakdown: snap.votesByMajor.map((m) => ({

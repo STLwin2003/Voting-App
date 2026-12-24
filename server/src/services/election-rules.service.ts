@@ -185,29 +185,45 @@ export function rankCandidates(
   tiedLeaderIds: string[];
   ranked: Array<{ contestantId: string; voteCount: number; rank: number | null; isTopTied: boolean }>;
 } {
-  const maxVotes = Math.max(0, ...items.map((i) => i.voteCount));
-  const leaders = maxVotes > 0 ? items.filter((i) => i.voteCount === maxVotes) : [];
-  const status: "NO_VOTES" | "TIED" | "READY" =
-    maxVotes === 0 ? "NO_VOTES" : leaders.length > 1 ? "TIED" : "READY";
+  if (items.length === 0) {
+    return { status: "NO_VOTES", tiedLeaderIds: [], ranked: [] };
+  }
 
-  const ranked = items
-    .map((item) => {
-      const ahead = items.filter((other) => other.voteCount > item.voteCount).length;
-      const rank = item.voteCount > 0 ? ahead + 1 : null;
+  const sorted = [...items].sort(
+    (a, b) => b.voteCount - a.voteCount || a.bibNumber.localeCompare(b.bibNumber),
+  );
+  const maxVotes = sorted[0]!.voteCount;
+  const tiedLeaderIds =
+    maxVotes > 0
+      ? sorted.filter((i) => i.voteCount === maxVotes).map((i) => i.contestantId)
+      : [];
+  const status: "NO_VOTES" | "TIED" | "READY" =
+    maxVotes === 0 ? "NO_VOTES" : tiedLeaderIds.length > 1 ? "TIED" : "READY";
+
+  let prevVotes = -1;
+  let currentRank = 0;
+  const ranked = sorted.map((item, idx) => {
+    if (item.voteCount === 0) {
       return {
         contestantId: item.contestantId,
         voteCount: item.voteCount,
-        rank,
-        isTopTied: status === "TIED" && item.voteCount === maxVotes,
+        rank: null,
+        isTopTied: false,
       };
-    })
-    .sort((a, b) => {
-      const aBib = items.find((i) => i.contestantId === a.contestantId)?.bibNumber ?? "";
-      const bBib = items.find((i) => i.contestantId === b.contestantId)?.bibNumber ?? "";
-      return b.voteCount - a.voteCount || aBib.localeCompare(bBib);
-    });
+    }
+    if (item.voteCount !== prevVotes) {
+      currentRank = idx + 1;
+      prevVotes = item.voteCount;
+    }
+    return {
+      contestantId: item.contestantId,
+      voteCount: item.voteCount,
+      rank: currentRank,
+      isTopTied: status === "TIED" && item.voteCount === maxVotes,
+    };
+  });
 
-  return { status, tiedLeaderIds: leaders.map((l) => l.contestantId), ranked };
+  return { status, tiedLeaderIds, ranked };
 }
 
 export function assertValidTieOverride(input: {

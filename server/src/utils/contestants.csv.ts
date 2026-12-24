@@ -1,7 +1,6 @@
 import { parse } from "csv-parse/sync";
 import type { InfoRecord } from "csv-parse";
 
-export const MAX_CONTESTANT_ROWS = 5_000;
 const MAX_RECORD_SIZE = 64 * 1024;
 
 export type ContestantCategory = "KING" | "QUEEN";
@@ -99,7 +98,6 @@ export function parseContestantCsv(
   // counter advances once per physical line, including inside quoted fields.
   const normalizedText = text.replace(/\r\n?/g, "\n");
   let parsedRecords: string[][];
-  let parsedRecordCount = 0;
   try {
     parsedRecords = parse(normalizedText, {
       bom: true,
@@ -110,15 +108,6 @@ export function parseContestantCsv(
       skip_empty_lines: false,
       relax_column_count: true,
       max_record_size: MAX_RECORD_SIZE,
-      on_record(record) {
-        parsedRecordCount += 1;
-        if (parsedRecordCount > MAX_CONTESTANT_ROWS + 1) {
-          throw new ContestantCsvValidationError(
-            `CSV cannot contain more than ${MAX_CONTESTANT_ROWS} data rows`,
-          );
-        }
-        return record;
-      },
     });
   } catch (error: unknown) {
     if (error instanceof ContestantCsvValidationError) throw error;
@@ -151,9 +140,6 @@ export function parseContestantCsv(
   }
 
   const dataRecords = records.slice(1);
-  if (dataRecords.length > MAX_CONTESTANT_ROWS) {
-    throw new ContestantCsvValidationError(`CSV cannot contain more than ${MAX_CONTESTANT_ROWS} data rows`);
-  }
   const majorIndex = buildMajorIndex(activeMajors);
   const rowData: ParsedContestantCsv["rows"] = dataRecords.map(({ record, info }) => {
     const raw = info.raw ?? "";
@@ -361,7 +347,6 @@ export function parseMajorEventCsv(
 
   const normalizedText = text.replace(/\r\n?/g, "\n");
   let parsedRecords: string[][];
-  let parsedRecordCount = 0;
   try {
     parsedRecords = parse(normalizedText, {
       bom: true,
@@ -372,15 +357,6 @@ export function parseMajorEventCsv(
       skip_empty_lines: true,
       relax_column_count: true,
       max_record_size: MAX_RECORD_SIZE,
-      on_record(record) {
-        parsedRecordCount += 1;
-        if (parsedRecordCount > MAX_CONTESTANT_ROWS + 1) {
-          throw new ContestantCsvValidationError(
-            `CSV cannot contain more than ${MAX_CONTESTANT_ROWS} data rows`,
-          );
-        }
-        return record;
-      },
     });
   } catch (error: unknown) {
     if (error instanceof ContestantCsvValidationError) throw error;
@@ -569,12 +545,15 @@ export function parseMajorEventCsv(
   };
 }
 
-export const MIN_CANDIDATES_PER_GENDER_MAJOR = 15;
-
-export interface MajorCategoryCsvPreview {
+export interface MajorCategoryStatSummary {
   majorId: string;
   majorCode: string;
   majorName: string;
+  boyCount: number;
+  girlCount: number;
+}
+
+export interface MajorCategoryCsvPreview {
   filename: string;
   totalRows: number;
   validRows: number;
@@ -582,20 +561,20 @@ export interface MajorCategoryCsvPreview {
   duplicateRows: number;
   boyCount: number;
   girlCount: number;
-  minimumPerGender: number;
-  meetsMinimum: boolean;
+  majorStats: MajorCategoryStatSummary[];
   rows: MajorEventPreviewRow[];
   normalizedRecords: MajorEventCandidateRecord[];
 }
 
 const MAJOR_CATEGORY_COLUMN_ALIASES: Record<
-  "serial_no" | "roll_no" | "name" | "gender",
+  "serial_no" | "roll_no" | "name" | "gender" | "major",
   readonly string[]
 > = {
   serial_no: ["serial_no", "serial_number", "serial", "bib_number", "bib", "no"],
   roll_no: ["roll_no", "roll_number", "roll"],
   name: ["name", "full_name"],
   gender: ["gender", "category", "sex", "type"],
+  major: ["major", "major_code", "major_name", "department"],
 };
 
 function parseCandidateGender(raw: string): ContestantCategory | null {
@@ -617,8 +596,8 @@ function parseCandidateGender(raw: string): ContestantCategory | null {
 
 export function parseMajorCategoryCsv(
   content: Buffer,
-  targetMajor: ImportMajor,
-  otherMajors: ImportMajor[] = [],
+  activeMajors: ImportMajor[],
+  inactiveMajors: ImportMajor[] = [],
   filename = "candidates.csv",
 ): MajorCategoryCsvPreview {
   let text: string;
@@ -634,7 +613,6 @@ export function parseMajorCategoryCsv(
 
   const normalizedText = text.replace(/\r\n?/g, "\n");
   let parsedRecords: string[][];
-  let parsedRecordCount = 0;
   try {
     parsedRecords = parse(normalizedText, {
       bom: true,
@@ -645,15 +623,6 @@ export function parseMajorCategoryCsv(
       skip_empty_lines: true,
       relax_column_count: true,
       max_record_size: MAX_RECORD_SIZE,
-      on_record(record) {
-        parsedRecordCount += 1;
-        if (parsedRecordCount > MAX_CONTESTANT_ROWS + 1) {
-          throw new ContestantCsvValidationError(
-            `CSV cannot contain more than ${MAX_CONTESTANT_ROWS} data rows`,
-          );
-        }
-        return record;
-      },
     });
   } catch (error: unknown) {
     if (error instanceof ContestantCsvValidationError) throw error;
@@ -679,7 +648,7 @@ export function parseMajorCategoryCsv(
   }
 
   const positions = new Map<string, number>();
-  for (const canonical of ["serial_no", "roll_no", "name", "gender"] as const) {
+  for (const canonical of ["serial_no", "roll_no", "name", "gender", "major"] as const) {
     const idx = normalizedHeaders.findIndex((h) =>
       MAJOR_CATEGORY_COLUMN_ALIASES[canonical].includes(h),
     );
@@ -696,7 +665,8 @@ export function parseMajorCategoryCsv(
     );
   }
 
-  const allMajors = [targetMajor, ...otherMajors];
+  const activeMajorIndex = buildMajorIndex(activeMajors);
+  const inactiveMajorIndex = buildMajorIndex(inactiveMajors);
   const rowData: Array<{ preview: MajorEventPreviewRow; candidate?: MajorEventCandidateRecord }> =
     records.slice(1).map(({ record, info }) => {
       const raw = info.raw ?? "";
@@ -708,7 +678,7 @@ export function parseMajorCategoryCsv(
         errors.push("Row has a different number of fields than the header");
       }
 
-      const valueAt = (key: "serial_no" | "roll_no" | "name" | "gender"): string => {
+      const valueAt = (key: "serial_no" | "roll_no" | "name" | "gender" | "major"): string => {
         const idx = positions.get(key);
         return idx === undefined ? "" : (record[idx] ?? "").trim();
       };
@@ -717,6 +687,7 @@ export function parseMajorCategoryCsv(
       const rollNumber = valueAt("roll_no").toUpperCase();
       const name = valueAt("name").replace(/\s+/g, " ");
       const rawGender = valueAt("gender");
+      const rawMajor = valueAt("major");
       const category = parseCandidateGender(rawGender);
 
       if (!serialNo) errors.push("Serial No. is required");
@@ -735,11 +706,46 @@ export function parseMajorCategoryCsv(
         errors.push("Gender/Category must be Boy/King or Girl/Queen");
       }
 
-      const matchedMajor = rollNumber ? extractMajorFromRollNumber(rollNumber, allMajors) : null;
-      if (matchedMajor && matchedMajor.id !== targetMajor.id) {
-        errors.push(
-          `Roll No. references ${matchedMajor.code}, which does not match target major ${targetMajor.code}`,
-        );
+      let resolvedMajor: ImportMajor | null = null;
+      let inactiveMatch: ImportMajor | null = null;
+      let majorSource: MajorEventPreviewRow["majorSource"] = "MISSING";
+
+      if (rawMajor) {
+        const explicitMatch = activeMajorIndex.get(normalizeMajor(rawMajor));
+        if (explicitMatch === null) {
+          errors.push("Major value is ambiguous; use a unique active major name or code");
+        } else if (explicitMatch) {
+          resolvedMajor = explicitMatch;
+          majorSource = "FALLBACK";
+        } else {
+          const inactiveExplicit = inactiveMajorIndex.get(normalizeMajor(rawMajor));
+          if (inactiveExplicit) {
+            inactiveMatch = inactiveExplicit;
+            errors.push(
+              `Major ${inactiveExplicit.code} (${inactiveExplicit.name}) is inactive; activate it or correct the Major value`,
+            );
+          } else {
+            errors.push("Major must match an active major name or code");
+          }
+        }
+      } else {
+        const derived = rollNumber ? extractMajorFromRollNumber(rollNumber, activeMajors) : null;
+        inactiveMatch =
+          !derived && rollNumber && inactiveMajors.length > 0
+            ? extractMajorFromRollNumber(rollNumber, inactiveMajors)
+            : null;
+        if (derived) {
+          resolvedMajor = derived;
+          majorSource = "ROLL_NUMBER";
+        } else if (inactiveMatch) {
+          errors.push(
+            `Roll No. references inactive major ${inactiveMatch.code} (${inactiveMatch.name}); activate the major or correct the Roll No.`,
+          );
+        } else {
+          errors.push(
+            "Could not derive an active major from Roll No.; include the major code (e.g. V.IT-3) or add a Major column",
+          );
+        }
       }
 
       const preview: MajorEventPreviewRow = {
@@ -747,36 +753,40 @@ export function parseMajorCategoryCsv(
         serialNo,
         rollNumber,
         name,
-        major: `${targetMajor.code} (${targetMajor.name})`,
-        majorSource: matchedMajor && matchedMajor.id === targetMajor.id ? "ROLL_NUMBER" : "FALLBACK",
+        major: resolvedMajor
+          ? `${resolvedMajor.code} (${resolvedMajor.name})`
+          : inactiveMatch
+            ? `${inactiveMatch.code} (${inactiveMatch.name}) [inactive]`
+            : rawMajor || "Unresolved",
+        majorSource,
         category: category ?? "KING",
         valid: false,
         duplicate: false,
         errors,
       };
       const candidate: MajorEventCandidateRecord | undefined =
-        errors.length === 0 && category
+        errors.length === 0 && category && resolvedMajor
           ? {
               bibNumber: serialNo,
               rollNumber,
               name,
-              majorId: targetMajor.id,
-              majorCode: targetMajor.code,
-              majorName: targetMajor.name,
+              majorId: resolvedMajor.id,
+              majorCode: resolvedMajor.code,
+              majorName: resolvedMajor.name,
               category,
             }
           : undefined;
       return candidate ? { preview, candidate } : { preview };
     });
 
-  const serialByCategoryRows = new Map<string, number[]>();
+  const serialByMajorCategoryRows = new Map<string, number[]>();
   const rollRows = new Map<string, number[]>();
   for (const entry of rowData) {
     if (entry.candidate) {
-      const key = `${entry.candidate.category}:${entry.candidate.bibNumber.toLowerCase()}`;
-      const list = serialByCategoryRows.get(key) ?? [];
+      const key = `${entry.candidate.majorId}:${entry.candidate.category}:${entry.candidate.bibNumber.toLowerCase()}`;
+      const list = serialByMajorCategoryRows.get(key) ?? [];
       list.push(entry.preview.rowNumber);
-      serialByCategoryRows.set(key, list);
+      serialByMajorCategoryRows.set(key, list);
     }
     if (entry.preview.rollNumber) {
       const list = rollRows.get(entry.preview.rollNumber) ?? [];
@@ -787,13 +797,13 @@ export function parseMajorCategoryCsv(
 
   for (const entry of rowData) {
     if (entry.candidate) {
-      const key = `${entry.candidate.category}:${entry.candidate.bibNumber.toLowerCase()}`;
-      const dupes = serialByCategoryRows.get(key) ?? [];
+      const key = `${entry.candidate.majorId}:${entry.candidate.category}:${entry.candidate.bibNumber.toLowerCase()}`;
+      const dupes = serialByMajorCategoryRows.get(key) ?? [];
       if (dupes.length > 1) {
         const label = entry.candidate.category === "KING" ? "Boy/King" : "Girl/Queen";
         entry.preview.duplicate = true;
         entry.preview.errors.push(
-          `Serial No. is duplicated for ${label} on row${dupes.length === 2 ? "" : "s"} ${dupes.filter((n) => n !== entry.preview.rowNumber).join(", ")}`,
+          `Serial No. is duplicated for ${entry.candidate.majorCode} ${label} on row${dupes.length === 2 ? "" : "s"} ${dupes.filter((n) => n !== entry.preview.rowNumber).join(", ")}`,
         );
         delete entry.candidate;
       }
@@ -817,10 +827,24 @@ export function parseMajorCategoryCsv(
   const validRows = normalizedRecords.length;
   const duplicateRows = rowData.filter((entry) => entry.preview.duplicate).length;
 
+  const statsMap = new Map<string, MajorCategoryStatSummary>();
+  for (const record of normalizedRecords) {
+    const stat = statsMap.get(record.majorId) ?? {
+      majorId: record.majorId,
+      majorCode: record.majorCode,
+      majorName: record.majorName,
+      boyCount: 0,
+      girlCount: 0,
+    };
+    if (record.category === "KING") stat.boyCount += 1;
+    else stat.girlCount += 1;
+    statsMap.set(record.majorId, stat);
+  }
+  const majorStats = [...statsMap.values()].sort((a, b) =>
+    a.majorCode.localeCompare(b.majorCode),
+  );
+
   return {
-    majorId: targetMajor.id,
-    majorCode: targetMajor.code,
-    majorName: targetMajor.name,
     filename: filename.slice(0, 255),
     totalRows: rowData.length,
     validRows,
@@ -828,10 +852,7 @@ export function parseMajorCategoryCsv(
     duplicateRows,
     boyCount,
     girlCount,
-    minimumPerGender: MIN_CANDIDATES_PER_GENDER_MAJOR,
-    meetsMinimum:
-      boyCount >= MIN_CANDIDATES_PER_GENDER_MAJOR &&
-      girlCount >= MIN_CANDIDATES_PER_GENDER_MAJOR,
+    majorStats,
     rows: rowData.map((entry) => entry.preview),
     normalizedRecords,
   };

@@ -156,6 +156,26 @@ describe("MongoDB unified election rules", () => {
     expect(ranked.status).toBe("TIED");
     expect(ranked.ranked.map((r) => r.rank)).toEqual([1, 1, 3, null]);
 
+    // Handles empty input, all-zero votes, and large candidate pools in O(n log n)
+    expect(rankCandidates([])).toEqual({ status: "NO_VOTES", tiedLeaderIds: [], ranked: [] });
+    const zeroVotes = rankCandidates([
+      { contestantId: "z1", bibNumber: "01", voteCount: 0 },
+      { contestantId: "z2", bibNumber: "02", voteCount: 0 },
+    ]);
+    expect(zeroVotes.status).toBe("NO_VOTES");
+    expect(zeroVotes.tiedLeaderIds).toEqual([]);
+    expect(zeroVotes.ranked.every((r) => r.rank === null && !r.isTopTied)).toBe(true);
+
+    const largeItems = Array.from({ length: 5_000 }, (_, i) => ({
+      contestantId: `c${i}`,
+      bibNumber: String(i + 1).padStart(4, "0"),
+      voteCount: i % 100,
+    }));
+    const largeRanked = rankCandidates(largeItems);
+    expect(largeRanked.status).toBe("TIED");
+    expect(largeRanked.ranked[0]?.rank).toBe(1);
+    expect(largeRanked.tiedLeaderIds).toHaveLength(50);
+
     expect(() =>
       assertValidTieOverride({
         actorRole: "ADMIN",
@@ -260,6 +280,7 @@ describe("MongoDB unified election rules", () => {
         role: "STAFF",
         name: "Daw Aye Aye",
         departmentName: "CEIT",
+        password: "strong-password-123",
         status: "PENDING",
       }).success,
     ).toBe(true);
@@ -281,12 +302,22 @@ describe("MongoDB unified election rules", () => {
         name: "Dr. Aye Aye",
         departmentName: "Computer Engineering",
       }).success,
-    ).toBe(true);
+    ).toBe(false);
 
     expect(
       createUserSchema.safeParse({
         role: "STAFF",
         name: "Dr. Aye Aye",
+        departmentName: "Computer Engineering",
+        password: "12345",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createUserSchema.safeParse({
+        role: "STAFF",
+        name: "Dr. Aye Aye",
+        password: "strong-password-123",
       }).success,
     ).toBe(false);
 

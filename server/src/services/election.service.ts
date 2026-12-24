@@ -12,9 +12,9 @@ import {
   type IMajorCsvFileMeta,
   type IVotingSession,
 } from "../models/index.js";
-import {
-  MIN_CANDIDATES_PER_GENDER_MAJOR,
-  type MajorEventCandidateRecord,
+import type {
+  MajorCategoryStatSummary,
+  MajorEventCandidateRecord,
 } from "../utils/contestants.csv.js";
 import { HttpError } from "../utils/http-error.js";
 import { rankCandidates } from "./election-rules.service.js";
@@ -233,12 +233,10 @@ export function assertNoCrossCategoryRollCollision(
 
 export interface MajorCategoryImportBatch {
   actorId: string;
-  majorId: string;
-  majorCode: string;
-  majorName: string;
   filename: string;
   boyCount: number;
   girlCount: number;
+  majorStats: MajorCategoryStatSummary[];
   createdAt: number;
   rows: MajorEventCandidateRecord[];
 }
@@ -293,39 +291,21 @@ export function assertMajorMinimumCandidates(
   if (candidates.length === 0) {
     throw new HttpError(
       statusCode,
-      `Upload at least one major CSV with at least ${MIN_CANDIDATES_PER_GENDER_MAJOR} Boys and ${MIN_CANDIDATES_PER_GENDER_MAJOR} Girls`,
+      "Upload at least one CSV file containing valid candidates",
     );
-  }
-  const byMajor = new Map<string, { majorCode: string; boys: number; girls: number }>();
-  for (const c of candidates) {
-    const key = c.majorId.toString();
-    const entry = byMajor.get(key) ?? {
-      majorCode: c.majorCode || c.majorName || key,
-      boys: 0,
-      girls: 0,
-    };
-    if (c.category === "KING") entry.boys += 1;
-    else entry.girls += 1;
-    byMajor.set(key, entry);
-  }
-  for (const { majorCode, boys, girls } of byMajor.values()) {
-    if (boys < MIN_CANDIDATES_PER_GENDER_MAJOR || girls < MIN_CANDIDATES_PER_GENDER_MAJOR) {
-      throw new HttpError(
-        statusCode,
-        `Major ${majorCode} must have at least ${MIN_CANDIDATES_PER_GENDER_MAJOR} Boys and ${MIN_CANDIDATES_PER_GENDER_MAJOR} Girls (found ${boys} Boys, ${girls} Girls)`,
-      );
-    }
   }
 }
 
 export function mergeMajorCsvCandidates(
   existing: ICandidateSnapshot[],
-  batches: Array<{ majorId: string; rows: MajorEventCandidateRecord[] }>,
+  batches: Array<{ rows: MajorEventCandidateRecord[] }>,
 ): ICandidateSnapshot[] {
-  const replacedMajorIds = new Set(batches.map((b) => b.majorId));
-  const kept = existing.filter((c) => !replacedMajorIds.has(c.majorId.toString()));
-  const incoming = batches.flatMap((b) => toCandidateSnapshots(b.rows));
-  const merged = [...kept, ...incoming];
+  let merged = [...existing];
+  for (const batch of batches) {
+    const replacedMajorIds = new Set(batch.rows.map((r) => r.majorId));
+    const kept = merged.filter((c) => !replacedMajorIds.has(c.majorId.toString()));
+    merged = [...kept, ...toCandidateSnapshots(batch.rows)];
+  }
 
   const seenRolls = new Map<string, string>();
   for (const c of merged) {
@@ -371,39 +351,76 @@ export function buildMajorCsvStats(
       girlCount: 0,
       filename: meta?.filename ?? null,
       uploadedAt: meta?.uploadedAt ? new Date(meta.uploadedAt).toISOString() : null,
-      meetsMinimum: false,
+      meetsMinimum: true,
     };
     if (c.category === "KING") entry.boyCount += 1;
     else entry.girlCount += 1;
-    entry.meetsMinimum =
-      entry.boyCount >= MIN_CANDIDATES_PER_GENDER_MAJOR &&
-      entry.girlCount >= MIN_CANDIDATES_PER_GENDER_MAJOR;
+    entry.meetsMinimum = true;
     grouped.set(id, entry);
   }
   return [...grouped.values()].sort((a, b) => a.majorCode.localeCompare(b.majorCode));
 }
 
 export async function getOrCreateControl(): Promise<IElectionControl> {
-  let doc = await ElectionControlModel.findById("singleton").lean<IElectionControl | null>();
-  if (!doc) {
-    const created = await ElectionControlModel.create({ _id: "singleton" });
-    doc = created.toObject() as IElectionControl;
+  const existing = await ElectionControlModel.findById("singleton").lean<IElectionControl | null>();
+  if (existing) return existing;
+  return ElectionControlModel.findOneAndUpdate(
+    { _id: "singleton" },
+    { $setOnInsert: { _id: "singleton" } },
+    { upsert: true, new: true, setDefaultsOnInsert: true },
+  ).lean<IElectionControl>();
+}
+
+export async function aggregateSessionBallotCounts(sessionId: mongoose.Types.ObjectId): Promise<{
+  totalBallots: number;
+  votesByCandidate: Map<string, number>;
+  votesByMajor: Map<string, number>;
+}> {
+  type CountBucket = { _id: mongoose.Types.ObjectId; count: number };
+  type FacetResult = {
+    total: Array<{ count: number }>;
+    kingByCandidate: CountBucket[];
+    queenByCandidate: CountBucket[];
+    kingByMajor: CountBucket[];
+    queenByMajor: CountBucket[];
+  };
+  const [result] = await BallotModel.aggregate<FacetResult>([
+    { $match: { sessionId } },
+    {
+      $facet: {
+        total: [{ $count: "count" }],
+        kingByCandidate: [{ $group: { _id: "$kingContestantId", count: { $sum: 1 } } }],
+        queenByCandidate: [{ $group: { _id: "$queenContestantId", count: { $sum: 1 } } }],
+        kingByMajor: [{ $group: { _id: "$kingMajorId", count: { $sum: 1 } } }],
+        queenByMajor: [{ $group: { _id: "$queenMajorId", count: { $sum: 1 } } }],
+      },
+    },
+  ]);
+
+  const votesByCandidate = new Map<string, number>();
+  const votesByMajor = new Map<string, number>();
+  if (result) {
+    for (const row of [...result.kingByCandidate, ...result.queenByCandidate]) {
+      const id = row._id.toString();
+      votesByCandidate.set(id, (votesByCandidate.get(id) ?? 0) + row.count);
+    }
+    for (const row of [...result.kingByMajor, ...result.queenByMajor]) {
+      const id = row._id.toString();
+      votesByMajor.set(id, (votesByMajor.get(id) ?? 0) + row.count);
+    }
   }
-  return doc;
+  return {
+    totalBallots: result?.total[0]?.count ?? 0,
+    votesByCandidate,
+    votesByMajor,
+  };
 }
 
 export async function refreshSessionResults(sessionId: string): Promise<number> {
   const session = await VotingSessionModel.findById(sessionId).lean<IVotingSession | null>();
   if (!session) throw new HttpError(404, "Voting session not found");
 
-  const ballots = await BallotModel.find({ sessionId: session._id }).lean();
-  const counts = new Map<string, number>();
-  for (const b of ballots) {
-    const k = b.kingContestantId.toString();
-    const q = b.queenContestantId.toString();
-    counts.set(k, (counts.get(k) ?? 0) + 1);
-    counts.set(q, (counts.get(q) ?? 0) + 1);
-  }
+  const { votesByCandidate: counts } = await aggregateSessionBallotCounts(session._id);
 
   const groups = new Map<
     string,

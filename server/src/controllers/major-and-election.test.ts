@@ -12,6 +12,8 @@ import {
   SystemSettingsModel,
   TieOverrideAuditModel,
   UserModel,
+  VotingCodeModel,
+  VotingCodeUsageModel,
   VotingEventModel,
   VotingSessionModel,
 } from "../models/index.js";
@@ -24,6 +26,7 @@ import {
   createSession,
   createSessionTransitionHandler,
   deleteEvent,
+  deleteSession,
   getSessionResults,
   overrideTieWinner,
   updateEvent,
@@ -327,6 +330,22 @@ describe("major, election, and user controller audit fixes", () => {
       ),
     ).rejects.toMatchObject({ statusCode: 400 });
 
+    // Removed MANUAL_NUMBER input type rejected
+    await expect(
+      createEvent(
+        mockReq({
+          body: {
+            name: "Manual Removed",
+            electionMode: "BY_MAJOR",
+            sessionInputType: "MANUAL_NUMBER",
+            defaultDurationSeconds: 3600,
+          },
+        }),
+        mockRes(),
+        noopNext,
+      ),
+    ).rejects.toMatchObject({ statusCode: 400 });
+
     // CSV batch preserved when DB create fails
     const kingBatch = storeMajorImportBatch({
       actorId,
@@ -387,10 +406,16 @@ describe("major, election, and user controller audit fixes", () => {
       leanResult([{ _id: majorOid, code: "IT", name: "Information Technology", isActive: true }]) as never,
     );
     const createdId = new mongoose.Types.ObjectId();
+    const createdSessionId = new mongoose.Types.ObjectId();
     const createSpy = vi.spyOn(VotingEventModel, "create").mockResolvedValue({
       _id: createdId,
       name: "Whole Gala",
       electionMode: "WHOLE",
+      defaultDurationSeconds: 3600,
+      status: "DRAFT",
+    } as never);
+    vi.spyOn(VotingSessionModel, "create").mockResolvedValue({
+      _id: createdSessionId,
     } as never);
     const logSpy = vi.spyOn(ActivityLogModel, "create").mockResolvedValue({} as never);
 
@@ -512,9 +537,11 @@ describe("major, election, and user controller audit fixes", () => {
     vi.spyOn(ElectionControlModel, "exists").mockResolvedValue(null);
     vi.spyOn(BallotModel, "exists").mockResolvedValue(null);
     vi.spyOn(ParticipationModel, "exists").mockResolvedValue(null);
+    vi.spyOn(VotingCodeUsageModel, "exists").mockResolvedValue(null);
     const scopeDel = vi.spyOn(ResultScopeModel, "deleteMany").mockResolvedValue({} as never);
     const auditDel = vi.spyOn(TieOverrideAuditModel, "deleteMany").mockResolvedValue({} as never);
     const logDel = vi.spyOn(ActivityLogModel, "deleteMany").mockResolvedValue({} as never);
+    const codeDel = vi.spyOn(VotingCodeModel, "deleteMany").mockResolvedValue({ deletedCount: 2 } as never);
     const sessDel = vi.spyOn(VotingSessionModel, "deleteMany").mockResolvedValue({} as never);
     const evDel = vi.spyOn(VotingEventModel, "findByIdAndDelete").mockResolvedValue({ _id: eventOid } as never);
 
@@ -524,6 +551,7 @@ describe("major, election, and user controller audit fixes", () => {
     expect(scopeDel).toHaveBeenCalledWith({ sessionId: { $in: [sessOid] } });
     expect(auditDel).toHaveBeenCalledWith({ sessionId: { $in: [sessOid] } });
     expect(logDel).toHaveBeenCalledWith({ sessionId: { $in: [sessOid] } });
+    expect(codeDel).toHaveBeenCalledWith({ eventId: eventOid });
     expect(sessDel).toHaveBeenCalledWith({ eventId: eventOid });
     expect(evDel).toHaveBeenCalledWith(eventOid);
   });
@@ -746,5 +774,67 @@ describe("major, election, and user controller audit fixes", () => {
       noopNext,
     );
     expect(userDoc.adminPermission).toBe("READ");
+  });
+
+  it("supports clean next-round naming in archiveResetSession and deletes unused sessions", async () => {
+    const eventOid = new mongoose.Types.ObjectId();
+    const oldSessOid = new mongoose.Types.ObjectId();
+    const newSessOid = new mongoose.Types.ObjectId();
+
+    vi.spyOn(VotingSessionModel, "findById").mockResolvedValue({
+      _id: oldSessOid,
+      eventId: eventOid,
+      name: "test Session (Reset) (Reset)",
+      electionMode: "WHOLE",
+      durationSeconds: 3600,
+      status: "COMPLETED",
+      save: vi.fn(),
+    } as never);
+    vi.spyOn(VotingSessionModel, "countDocuments").mockResolvedValue(2 as never);
+    const sessCreateSpy = vi.spyOn(VotingSessionModel, "create").mockResolvedValue({
+      _id: newSessOid,
+    } as never);
+    vi.spyOn(VotingEventModel, "findByIdAndUpdate").mockReturnValue(
+      leanResult({ _id: eventOid, currentRound: 2 }) as never,
+    );
+    vi.spyOn(ActivityLogModel, "create").mockResolvedValue({} as never);
+
+    const resetRes = mockRes();
+    await archiveResetSession(
+      mockReq({ params: { sessionId: oldSessOid.toString() }, body: {} }),
+      resetRes,
+      noopNext,
+    );
+    expect(resetRes.statusCode).toBe(201);
+    expect(resetRes.payload.newSessionName).toBe("test Session (Round 3)");
+    expect(sessCreateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "test Session (Round 3)",
+        status: "READY",
+      }),
+    );
+
+    // deleteSession refuses sessions with recorded ballots
+    vi.spyOn(VotingSessionModel, "findById").mockReturnValue(
+      leanResult({ _id: oldSessOid, eventId: eventOid, status: "COMPLETED" }) as never,
+    );
+    vi.spyOn(ElectionControlModel, "exists").mockResolvedValue(null);
+    vi.spyOn(BallotModel, "exists").mockResolvedValue({ _id: new mongoose.Types.ObjectId() } as never);
+    vi.spyOn(ParticipationModel, "exists").mockResolvedValue(null);
+    vi.spyOn(VotingCodeUsageModel, "exists").mockResolvedValue(null);
+    await expect(
+      deleteSession(mockReq({ params: { sessionId: oldSessOid.toString() } }), mockRes(), noopNext),
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    // deleteSession deletes unused draft/cancelled sessions cleanly
+    vi.spyOn(BallotModel, "exists").mockResolvedValue(null);
+    vi.spyOn(ResultScopeModel, "deleteMany").mockResolvedValue({} as never);
+    vi.spyOn(TieOverrideAuditModel, "deleteMany").mockResolvedValue({} as never);
+    vi.spyOn(ActivityLogModel, "deleteMany").mockResolvedValue({} as never);
+    const delSpy = vi.spyOn(VotingSessionModel, "findByIdAndDelete").mockResolvedValue({ _id: oldSessOid } as never);
+    const delRes = mockRes();
+    await deleteSession(mockReq({ params: { sessionId: oldSessOid.toString() } }), delRes, noopNext);
+    expect(delRes.statusCode).toBe(200);
+    expect(delSpy).toHaveBeenCalledWith(oldSessOid);
   });
 });
