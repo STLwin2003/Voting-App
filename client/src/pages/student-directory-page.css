@@ -1,0 +1,20 @@
+.cc-student-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 22px; }
+.cc-student-filters label:not(.visually-hidden) { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+.cc-student-filters select { max-width: 250px; }
+.cc-student-directory .cc-table { min-width: 680px; }
+:is(.cc-student-directory, .cc-student-profile) .cc-badge.is-suspended { color: #873a38; background: #f9e6e4; }
+.cc-student-mobile { display: none; }
+.cc-student-mobile .cc-major-card { min-height: 0; }
+.cc-student-mobile .cc-major-card h3 { margin: 12px 0 4px; }
+.cc-student-mobile small { color: var(--muted); margin: 8px 0; }
+.cc-student-profile { display: grid; justify-items: start; gap: 14px; padding-top: 20px; }
+.cc-student-profile h3 { font-size: 20px; font-weight: 650; }
+.cc-student-profile dl { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr); gap: 12px; width: 100%; }
+.cc-student-profile dt { color: var(--muted); font-size: 13px; }
+.cc-student-profile dd { margin: 0; overflow-wrap: anywhere; font-size: 14px; }
+@media (max-width: 700px) {
+  .cc-student-desktop { display: none; }
+  .cc-student-mobile { display: grid; gap: 12px; }
+  .cc-student-filters { flex-direction: column; align-items: stretch; }
+  .cc-student-filters select { width: 100%; max-width: 100%; }
+}

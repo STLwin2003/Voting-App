@@ -1,0 +1,16 @@
+.cc-accounts-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 22px; }
+.cc-accounts-filters label:not(.visually-hidden) { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+.cc-admin-accounts .cc-table { min-width: 660px; }
+.cc-admin-accounts .cc-badge.is-suspended { color: #873a38; background: #f9e6e4; }
+.cc-account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cc-account-actions button { padding: 5px 3px; }
+.cc-accounts-mobile { display: none; }
+.cc-accounts-mobile .cc-major-card { min-height: 0; }
+.cc-accounts-mobile .cc-major-card h3 { margin: 12px 0 4px; }
+.cc-accounts-mobile .cc-major-card p { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+@media (max-width: 700px) {
+  .cc-accounts-desktop { display: none; }
+  .cc-accounts-mobile { display: grid; gap: 12px; }
+  .cc-accounts-filters { flex-direction: column; align-items: stretch; }
+  .cc-accounts-filters select { width: 100%; }
+}
