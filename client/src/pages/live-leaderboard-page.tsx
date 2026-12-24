@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate } from "react-router";
+import { motion } from "framer-motion";
 import {
   EmptyState,
   ErrorState,
@@ -7,6 +8,7 @@ import {
   TablePagination,
 } from "../components/admin/AdminControls";
 import { paginateRows, TABLE_PAGE_SIZE } from "../components/admin/pagination";
+import { smoothEase } from "../components/motion/motion-constants";
 import {
   CrownCrest,
   IconEye,
@@ -14,10 +16,10 @@ import {
   IconTimer,
   IconZoomOut,
 } from "../components/icons/StitchIcons";
+import { useRealtimeConnected } from "../realtime/socket";
 import { getAccessToken, getAuthenticatedUser } from "../services/auth";
-import { getDashboard } from "../services/dashboard";
-import { getSystemSettings } from "../services/system-settings";
-import type { DashboardCategory, DashboardData } from "../types/dashboard";
+import { useGetDashboardQuery, useGetSystemSettingsQuery } from "../store/api";
+import type { DashboardCategory } from "../types/dashboard";
 import "../components/admin/admin.css";
 
 function formatClock(
@@ -73,55 +75,30 @@ export function LiveLeaderboardPage() {
 }
 
 function LiveLeaderboardContent() {
-  const [data, setData] = useState<DashboardData>();
   const [category, setCategory] = useState<"" | DashboardCategory>("");
   const [majorId, setMajorId] = useState("");
   const [page, setPage] = useState(1);
-  const [blurVotes, setBlurVotes] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [blurOverride, setBlurOverride] = useState<boolean | null>(null);
   const [now, setNow] = useState(Date.now);
+  const realtimeConnected = useRealtimeConnected();
 
-  useEffect(() => {
-    let active = true;
-    void getSystemSettings()
-      .then((s) => {
-        if (active && s.privacyBlurDefault) setBlurVotes(true);
-      })
-      .catch(() => {
-        // Settings table may be unmigrated on legacy DBs
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const { data: settings } = useGetSystemSettingsQuery();
+  const {
+    data,
+    isLoading: loading,
+    error: queryError,
+  } = useGetDashboardQuery(category ? { category } : undefined, {
+    // WebSocket pushes trigger instant invalidation; only poll when disconnected.
+    pollingInterval: realtimeConnected ? 0 : 15_000,
+  });
 
-  useEffect(() => {
-    let active = true;
-    const load = () => {
-      void getDashboard(category ? { category } : {})
-        .then((res) => {
-          if (active) {
-            setData(res);
-            setError("");
-          }
-        })
-        .catch((cause: unknown) => {
-          if (active) {
-            setError(cause instanceof Error ? cause.message : "Could not load leaderboard");
-          }
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-    };
-    load();
-    const poll = window.setInterval(load, 15_000);
-    return () => {
-      active = false;
-      window.clearInterval(poll);
-    };
-  }, [category]);
+  const blurVotes = blurOverride ?? Boolean(settings?.privacyBlurDefault);
+  const error =
+    queryError && "message" in queryError && typeof queryError.message === "string"
+      ? queryError.message
+      : queryError
+        ? "Could not load leaderboard"
+        : "";
 
   useEffect(() => {
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
@@ -152,11 +129,19 @@ function LiveLeaderboardContent() {
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
           <span className="cc-live-pill" role="status">
             <span className="cc-live-dot" aria-hidden="true" />
-            <span>{session?.status === "RUNNING" ? "System Live" : "Standings View"}</span>
+            <span>
+              {realtimeConnected
+                ? session?.status === "RUNNING"
+                  ? "Realtime Live"
+                  : "Realtime Connected"
+                : session?.status === "RUNNING"
+                  ? "System Live (Polling)"
+                  : "Standings View"}
+            </span>
           </span>
 
           <button
-            onClick={() => setBlurVotes((b) => !b)}
+            onClick={() => setBlurOverride(!blurVotes)}
             aria-pressed={blurVotes}
             style={{
               display: "inline-flex", alignItems: "center", gap: 6, minHeight: 44, padding: "0 16px",
@@ -227,14 +212,30 @@ function LiveLeaderboardContent() {
                     setPage(1);
                   }}
                   style={{
+                    position: "relative",
                     minHeight: 40, padding: "0 18px", borderRadius: 8, border: 0, cursor: "pointer",
                     fontSize: 13, fontWeight: 600,
-                    background: category === cat ? "#0f172a" : "transparent",
+                    background: "transparent",
                     color: category === cat ? "#ffffff" : "#5f6e84",
                   }}
                   type="button"
                 >
-                  {cat === "" ? "All" : cat === "KING" ? "King" : "Queen"}
+                  {category === cat && (
+                    <motion.span
+                      layoutId="leaderboard-category-pill"
+                      transition={{ duration: 0.22, ease: smoothEase }}
+                      style={{
+                        position: "absolute",
+                        inset: 0,
+                        borderRadius: 8,
+                        background: "#0f172a",
+                        zIndex: 0,
+                      }}
+                    />
+                  )}
+                  <span style={{ position: "relative", zIndex: 1 }}>
+                    {cat === "" ? "All" : cat === "KING" ? "King" : "Queen"}
+                  </span>
                 </button>
               ))}
             </div>
@@ -283,7 +284,14 @@ function LiveLeaderboardContent() {
                   const st = rowStyle(row.rank, row.category);
                   const blurStyle = blurVotes ? { filter: "blur(7px)", userSelect: "none" as const } : undefined;
                   return (
-                    <tr key={row.id} style={{ background: st.bg, color: st.color, borderBottom: "1px solid #e2e8f0" }}>
+                    <motion.tr
+                      key={row.id}
+                      layout="position"
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.2, ease: smoothEase }}
+                      style={{ background: st.bg, color: st.color, borderBottom: "1px solid #e2e8f0" }}
+                    >
                       <td style={{ padding: "16px 18px", fontFamily: '"Roboto", sans-serif', fontSize: 20, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
                         {row.rank !== null ? `#${row.rank}` : "—"}
                       </td>
@@ -304,7 +312,7 @@ function LiveLeaderboardContent() {
                       <td style={{ padding: "16px 18px", textAlign: "right", fontFamily: '"Roboto", sans-serif', fontSize: 20, fontWeight: 700, fontVariantNumeric: "tabular-nums", ...blurStyle }}>
                         {row.votes.toLocaleString()}
                       </td>
-                    </tr>
+                    </motion.tr>
                   );
                 })}
               </tbody>
