@@ -12,19 +12,20 @@ import {
   TablePagination,
 } from "../components/admin/AdminControls";
 import { paginateRows, TABLE_PAGE_SIZE } from "../components/admin/pagination";
+import { StudentRosterPanel } from "../components/admin/StudentRosterPanel";
+import { VotingCodesPanel } from "../components/admin/VotingCodesPanel";
 import {
-  IconBallot,
   IconCheck,
   IconDelete,
   IconEdit,
   IconGroup,
   IconHowToReg,
   IconLockReset,
-  IconMailCheck,
   IconPersonAdd,
   IconSearch,
 } from "../components/icons/StitchIcons";
 import { getAccessToken, getAuthenticatedUser, listActiveMajors } from "../services/auth";
+import { compareYearLabels, extractYearFromRollNumber } from "../services/voting-codes";
 import {
   createAdminUser,
   deleteAdminUser,
@@ -38,31 +39,6 @@ import "./admin-dashboard-page.css";
 import "./admin-pages-redesign.css";
 
 const STANDARD_YEARS = ["I", "II", "III", "IV", "V"] as const;
-const ROMAN_YEAR_ORDER = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
-
-function extractYearFromRollNumber(rollNumber: string | null | undefined): string | null {
-  if (typeof rollNumber !== "string") return null;
-  const trimmed = rollNumber.trim().toUpperCase();
-  const dotIndex = trimmed.indexOf(".");
-  if (dotIndex <= 0) return null;
-  const prefix = trimmed.slice(0, dotIndex).trim();
-  return prefix.length > 0 ? prefix : null;
-}
-
-function compareYearLabels(a: string, b: string): number {
-  const ai = ROMAN_YEAR_ORDER.indexOf(a);
-  const bi = ROMAN_YEAR_ORDER.indexOf(b);
-  if (ai !== -1 && bi !== -1) return ai - bi;
-  if (ai !== -1) return -1;
-  if (bi !== -1) return 1;
-  return a.localeCompare(b);
-}
-
-function s1s2Label(row: AdminUserRow): string {
-  const a = row.s1Voted === null ? "–" : row.s1Voted ? "Yes" : "No";
-  const b = row.s2Voted === null ? "–" : row.s2Voted ? "Yes" : "No";
-  return `${a} / ${b}`;
-}
 
 export function StudentManagementPage() {
   const user = getAuthenticatedUser();
@@ -72,14 +48,17 @@ export function StudentManagementPage() {
 }
 
 function StudentManagementContent({ isSuperAdmin }: { isSuperAdmin: boolean }) {
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = searchParams.get("tab");
+  const [activeTab, setActiveTab] = useState<"students" | "roster" | "codes">(
+    initialTab === "codes" ? "codes" : initialTab === "roster" ? "roster" : "students",
+  );
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [allStudents, setAllStudents] = useState<AdminUserRow[]>([]);
   const [majors, setMajors] = useState<MajorOption[]>([]);
   const search = searchParams.get("q") ?? "";
   const [yearFilter, setYearFilter] = useState("ALL");
   const [majorFilter, setMajorFilter] = useState("ALL");
-  const [votedFilter, setVotedFilter] = useState<"ALL" | "VOTED" | "NOT_VOTED">("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "SUSPENDED">("ALL");
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -160,21 +139,17 @@ function StudentManagementContent({ isSuperAdmin }: { isSuperAdmin: boolean }) {
         if (majorFilter !== "UNASSIGNED" && s.majorId !== majorFilter) return false;
       }
       if (statusFilter !== "ALL" && s.status !== statusFilter) return false;
-      if (votedFilter === "VOTED" && !(s.s1Voted || s.s2Voted)) return false;
-      if (votedFilter === "NOT_VOTED" && (s.s1Voted || s.s2Voted)) return false;
       if (q) {
         const haystacks = [s.name, s.email ?? "", s.rollNumber ?? "", s.majorCode, s.majorName];
         if (!haystacks.some((val) => val.toLowerCase().includes(q))) return false;
       }
       return true;
     });
-  }, [allStudents, search, yearFilter, majorFilter, statusFilter, votedFilter]);
+  }, [allStudents, search, yearFilter, majorFilter, statusFilter]);
 
   const studentPage = paginateRows(filteredStudents, page, TABLE_PAGE_SIZE);
 
   const activeCount = allStudents.filter((s) => s.status === "ACTIVE").length;
-  const verifiedCount = allStudents.filter((s) => s.emailVerified).length;
-  const votedCount = allStudents.filter((s) => s.s1Voted || s.s2Voted).length;
 
   function beginCreate() {
     setDrawerOpen(true);
@@ -317,7 +292,7 @@ function StudentManagementContent({ isSuperAdmin }: { isSuperAdmin: boolean }) {
               : "View registered student voters and monitor ballot completion."}
           </p>
         </div>
-        {isSuperAdmin && (
+        {isSuperAdmin && activeTab === "students" && (
           <button className="cc-primary" type="button" onClick={beginCreate}>
             <IconPersonAdd width={18} height={18} />
             <span>Add Student</span>
@@ -325,8 +300,50 @@ function StudentManagementContent({ isSuperAdmin }: { isSuperAdmin: boolean }) {
         )}
       </div>
 
+      <div role="tablist" aria-label="Student management sections" className="st-segmented">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "students"}
+          onClick={() => setActiveTab("students")}
+        >
+          Registered Students
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "roster"}
+          onClick={() => setActiveTab("roster")}
+        >
+          Student Roster (CSV)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "codes"}
+          onClick={() => setActiveTab("codes")}
+        >
+          Voting Codes
+        </button>
+      </div>
+
+      {activeTab === "roster" ? (
+        <StudentRosterPanel
+          isSuperAdmin={isSuperAdmin}
+          majors={majors}
+          onImported={() => setReload((n) => n + 1)}
+        />
+      ) : activeTab === "codes" ? (
+        <VotingCodesPanel
+          isSuperAdmin={isSuperAdmin}
+          initialEventId={searchParams.get("eventId") ?? undefined}
+          onCodesChanged={() => setReload((n) => n + 1)}
+        />
+      ) : (
+        <>
+
       {/* Summary KPIs */}
-      <section aria-label="Student summary" className="cc-dashboard-stats">
+      <section aria-label="Student summary" className="cc-dashboard-stats st-student-stats">
         <article className="cc-content-card cc-dashboard-stat">
           <div className="st-kpi-head">
             <h2>Total Students</h2>
@@ -350,32 +367,6 @@ function StudentManagementContent({ isSuperAdmin }: { isSuperAdmin: boolean }) {
           <div>
             <strong className="st-kpi-num">{activeCount}</strong>
             <p>Eligible to sign in and vote</p>
-          </div>
-        </article>
-
-        <article className="cc-content-card cc-dashboard-stat">
-          <div className="st-kpi-head">
-            <h2>Verified Emails</h2>
-            <span className="st-kpi-icon is-gold" aria-hidden="true">
-              <IconMailCheck width={18} height={18} />
-            </span>
-          </div>
-          <div>
-            <strong className="st-kpi-num">{verifiedCount}</strong>
-            <p>OTP email verified</p>
-          </div>
-        </article>
-
-        <article className="cc-content-card cc-dashboard-stat">
-          <div className="st-kpi-head">
-            <h2>Voted (S1 or S2)</h2>
-            <span className="st-kpi-icon is-gold" aria-hidden="true">
-              <IconBallot width={18} height={18} />
-            </span>
-          </div>
-          <div>
-            <strong className="st-kpi-num">{votedCount}</strong>
-            <p>Recorded student ballots</p>
           </div>
         </article>
       </section>
@@ -437,18 +428,6 @@ function StudentManagementContent({ isSuperAdmin }: { isSuperAdmin: boolean }) {
           <option value="UNASSIGNED">Unassigned</option>
         </select>
         <select
-          aria-label="Filter by voting status"
-          value={votedFilter}
-          onChange={(e) => {
-            setVotedFilter(e.currentTarget.value as "ALL" | "VOTED" | "NOT_VOTED");
-            setPage(1);
-          }}
-        >
-          <option value="ALL">Ballot: All</option>
-          <option value="VOTED">Voted</option>
-          <option value="NOT_VOTED">Not Voted</option>
-        </select>
-        <select
           aria-label="Filter by account status"
           value={statusFilter}
           onChange={(e) => {
@@ -488,9 +467,8 @@ function StudentManagementContent({ isSuperAdmin }: { isSuperAdmin: boolean }) {
                     <th style={{ padding: "10px 6px" }}>Student</th>
                     <th style={{ padding: "10px 6px" }}>Roll No.</th>
                     <th style={{ padding: "10px 6px" }}>Major</th>
-                    <th style={{ padding: "10px 6px" }}>Verified</th>
+                    <th style={{ padding: "10px 6px" }}>Voting Code</th>
                     <th style={{ padding: "10px 6px" }}>Status</th>
-                    <th style={{ padding: "10px 6px" }}>S1 / S2</th>
                     {isSuperAdmin && (
                       <th style={{ padding: "10px 6px", textAlign: "right" }}>Actions</th>
                     )}
@@ -513,8 +491,9 @@ function StudentManagementContent({ isSuperAdmin }: { isSuperAdmin: boolean }) {
                         <span className="cc-code is-navy">{row.majorCode}</span>
                       </td>
                       <td style={{ padding: "12px 6px" }}>
-                        <span className={`cc-badge ${row.emailVerified ? "is-active" : "is-paused"}`}>
-                          {row.emailVerified ? "Verified" : "Pending"}
+                        <span className={`cc-badge ${row.hasVotingCode ? "is-active" : "is-pending"}`}>
+                          <span aria-hidden="true" />
+                          {row.hasVotingCode ? (row.votingCodeHint ?? "Assigned") : "Missing"}
                         </span>
                       </td>
                       <td style={{ padding: "12px 6px" }}>
@@ -535,17 +514,6 @@ function StudentManagementContent({ isSuperAdmin }: { isSuperAdmin: boolean }) {
                             </button>
                           )}
                         </div>
-                      </td>
-                      <td
-                        className="cc-tabular"
-                        style={{
-                          padding: "12px 6px",
-                          fontSize: 12.5,
-                          fontWeight: 600,
-                          color: row.s1Voted || row.s2Voted ? "#005236" : "#5f6e84",
-                        }}
-                      >
-                        {s1s2Label(row)}
                       </td>
                       {isSuperAdmin && (
                         <td style={{ padding: "12px 6px" }}>
@@ -733,6 +701,8 @@ function StudentManagementContent({ isSuperAdmin }: { isSuperAdmin: boolean }) {
           {confirmDelete.email ? ` (${confirmDelete.email})` : ""}? Students with
           recorded voting participation cannot be deleted; suspend them instead.
         </ConfirmDialog>
+      )}
+        </>
       )}
     </AdminLayout>
   );
