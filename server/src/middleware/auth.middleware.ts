@@ -27,8 +27,32 @@ declare global {
   namespace Express {
     interface Request {
       mongoUser?: MongoAuthUser;
+      requestId?: string;
     }
   }
+}
+
+let cachedAuthConfig: { rawSecret: string; issuer: string; audience: string; key: Uint8Array; cfg: AuthEnvironment } | null = null;
+
+function resolveCachedAuthConfig(getConfig: () => AuthEnvironment): { cfg: AuthEnvironment; key: Uint8Array } {
+  const cfg = getConfig();
+  if (
+    cachedAuthConfig &&
+    cachedAuthConfig.rawSecret === cfg.jwtAccessSecret &&
+    cachedAuthConfig.issuer === cfg.jwtIssuer &&
+    cachedAuthConfig.audience === cfg.jwtAudience
+  ) {
+    return { cfg, key: cachedAuthConfig.key };
+  }
+  const key = new TextEncoder().encode(cfg.jwtAccessSecret);
+  cachedAuthConfig = {
+    rawSecret: cfg.jwtAccessSecret,
+    issuer: cfg.jwtIssuer,
+    audience: cfg.jwtAudience,
+    key,
+    cfg,
+  };
+  return { cfg, key };
 }
 
 export function toMongoSafeUser(user: IUser): MongoAuthUser {
@@ -53,8 +77,16 @@ export function toMongoSafeUser(user: IUser): MongoAuthUser {
 export function createMongoAuthenticate(
   getConfig: () => AuthEnvironment = parseAuthEnvironment,
   loadUser: (id: string) => Promise<IUser | null> = (id) =>
-    UserModel.findById(id).lean<IUser | null>(),
+    UserModel.findById(id).select("-passwordHash").lean<IUser | null>(),
 ): RequestHandler {
+  let staticCfg: AuthEnvironment | null = null;
+  const resolveConfig = () => {
+    if (getConfig === parseAuthEnvironment) {
+      if (!staticCfg) staticCfg = parseAuthEnvironment();
+      return staticCfg;
+    }
+    return getConfig();
+  };
   return async (req, _res, next) => {
     try {
       const header = req.headers.authorization;
@@ -62,8 +94,8 @@ export function createMongoAuthenticate(
         throw new HttpError(401, "Authentication required");
       }
       const token = header.slice("Bearer ".length).trim();
-      const cfg = getConfig();
-      const { payload } = await jwtVerify(token, new TextEncoder().encode(cfg.jwtAccessSecret), {
+      const { cfg, key } = resolveCachedAuthConfig(resolveConfig);
+      const { payload } = await jwtVerify(token, key, {
         issuer: cfg.jwtIssuer,
         audience: cfg.jwtAudience,
       });

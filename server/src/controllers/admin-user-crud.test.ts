@@ -6,7 +6,10 @@ import {
   AuthSessionModel,
   MajorModel,
   ParticipationModel,
+  StudentRecordModel,
   UserModel,
+  VotingCodeModel,
+  VotingCodeUsageModel,
   VotingSessionModel,
 } from "../models/index.js";
 import {
@@ -69,7 +72,11 @@ function leanResult<T>(value: T) {
 }
 
 function sortLeanResult<T>(value: T) {
-  return { sort: vi.fn().mockReturnValue({ lean: vi.fn().mockResolvedValue(value) }) };
+  const sort = vi.fn().mockReturnValue({ lean: vi.fn().mockResolvedValue(value) });
+  return {
+    select: vi.fn().mockReturnValue({ sort }),
+    sort,
+  };
 }
 
 describe("admin account CRUD endpoints", () => {
@@ -95,9 +102,27 @@ describe("admin account CRUD endpoints", () => {
       { _id: stId, name: "Student", email: "st@uni.edu", emailVerified: true, rollNumber: "V.IT-1", majorId: null, departmentName: null, position: null, role: "STUDENT", adminPermission: null, status: "ACTIVE", createdAt: now, updatedAt: now },
     ];
 
-    vi.spyOn(UserModel, "find").mockReturnValue(sortLeanResult(users) as never);
+    vi.spyOn(UserModel, "find").mockImplementation((filter?: Record<string, unknown>) => {
+      const filtered = users.filter((u) => {
+        if (filter?.role && typeof filter.role === "string" && u.role !== filter.role) return false;
+        if (
+          filter?.role &&
+          typeof filter.role === "object" &&
+          "$in" in filter.role &&
+          Array.isArray(filter.role.$in) &&
+          !filter.role.$in.includes(u.role)
+        ) {
+          return false;
+        }
+        if (filter?.adminPermission && u.adminPermission !== filter.adminPermission) return false;
+        if (filter?.status && u.status !== filter.status) return false;
+        return true;
+      });
+      return sortLeanResult(filtered) as never;
+    });
     vi.spyOn(MajorModel, "find").mockReturnValue(leanResult([]) as never);
     vi.spyOn(VotingSessionModel, "findOne").mockReturnValue(sortLeanResult(null) as never);
+    vi.spyOn(VotingCodeModel, "find").mockReturnValue(leanResult([]) as never);
 
     const allAdminsRes = mockRes();
     await listUsers(
@@ -303,7 +328,7 @@ describe("admin account CRUD endpoints", () => {
     expect(logSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "USER_UPDATED",
-        subtitle: "Committee One (Read and Write · Suspended)",
+        subtitle: "Committee One (Super Admin · Suspended)",
       }),
     );
 
@@ -365,7 +390,10 @@ describe("admin account CRUD endpoints", () => {
 
     vi.spyOn(UserModel, "findById").mockReturnValue(leanResult(adminDoc) as never);
     vi.spyOn(ParticipationModel, "exists").mockResolvedValue(null);
+    vi.spyOn(VotingCodeUsageModel, "exists").mockResolvedValue(null);
     const delSessionsSpy = vi.spyOn(AuthSessionModel, "deleteMany").mockResolvedValue({} as never);
+    vi.spyOn(VotingCodeModel, "deleteMany").mockResolvedValue({} as never);
+    vi.spyOn(StudentRecordModel, "updateMany").mockResolvedValue({} as never);
     const delUserSpy = vi.spyOn(UserModel, "findByIdAndDelete").mockResolvedValue(adminDoc as never);
 
     const delRes = mockRes();
@@ -398,6 +426,7 @@ describe("admin account CRUD endpoints", () => {
     vi.spyOn(UserModel, "find").mockReturnValue(sortLeanResult(users) as never);
     vi.spyOn(MajorModel, "find").mockReturnValue(leanResult([]) as never);
     vi.spyOn(VotingSessionModel, "findOne").mockReturnValue(sortLeanResult(null) as never);
+    vi.spyOn(VotingCodeModel, "find").mockReturnValue(leanResult([]) as never);
 
     const ivRes = mockRes();
     await listUsers(

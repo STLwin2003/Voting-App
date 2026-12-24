@@ -28,17 +28,36 @@ export function parseMongoEnvironment(
 
 const smtpEnvSchema = z.object({
   SMTP_HOST: z.string().trim().min(1),
-  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
-  SMTP_SECURE: z
-    .enum(["true", "false"])
-    .optional()
-    .transform((v) => v === "true"),
+  SMTP_PORT: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.coerce.number().int().min(1).max(65535).default(587),
+  ),
+  SMTP_SECURE: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.enum(["true", "false"]).optional(),
+  ),
   SMTP_USER: z.string().trim().min(1),
-  SMTP_PASS: z.string().min(1),
+  SMTP_PASS: z.string().refine((v) => v.trim().length > 0, "SMTP_PASS is required"),
   SMTP_FROM: z.string().trim().min(1),
 });
 
-export type SmtpEnvironment = z.infer<typeof smtpEnvSchema>;
+export type SmtpEnvironment = {
+  SMTP_HOST: string;
+  SMTP_PORT: number;
+  SMTP_SECURE: boolean;
+  SMTP_USER: string;
+  SMTP_PASS: string;
+  SMTP_FROM: string;
+};
+
+export function getSmtpConfigIssues(
+  source: NodeJS.ProcessEnv = process.env,
+): string[] {
+  if (!source.SMTP_HOST?.trim()) return [];
+  const result = smtpEnvSchema.safeParse(source);
+  if (result.success) return [];
+  return [...new Set(result.error.issues.map((issue) => String(issue.path[0] ?? "SMTP")))];
+}
 
 export function parseOptionalSmtpEnvironment(
   source: NodeJS.ProcessEnv = process.env,
@@ -46,7 +65,18 @@ export function parseOptionalSmtpEnvironment(
   if (!source.SMTP_HOST?.trim()) return null;
   const result = smtpEnvSchema.safeParse(source);
   if (!result.success) return null;
-  return result.data;
+  const parsed = result.data;
+  return {
+    SMTP_HOST: parsed.SMTP_HOST,
+    SMTP_PORT: parsed.SMTP_PORT,
+    SMTP_SECURE:
+      parsed.SMTP_SECURE === undefined
+        ? parsed.SMTP_PORT === 465
+        : parsed.SMTP_SECURE === "true",
+    SMTP_USER: parsed.SMTP_USER,
+    SMTP_PASS: parsed.SMTP_PASS,
+    SMTP_FROM: parsed.SMTP_FROM,
+  };
 }
 
 let connectPromise: Promise<typeof mongoose> | null = null;
@@ -99,6 +129,30 @@ async function migrateLegacyUserIndexes(): Promise<void> {
   }
 }
 
+async function migrateLegacyVotingCodeIndexes(): Promise<void> {
+  const db = mongoose.connection.db;
+  if (!db) return;
+  try {
+    const votingCodes = db.collection("votingcodes");
+    const indexes = await votingCodes.indexes();
+    const legacyUserUnique = indexes.find(
+      (idx) => idx.name === "userId_1" && idx.unique === true,
+    );
+    if (legacyUserUnique) {
+      await votingCodes.dropIndex("userId_1");
+      console.info("Dropped legacy votingcodes.userId_1 unique index for per-event uniqueness");
+    }
+  } catch (error: unknown) {
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? error.code
+        : undefined;
+    if (code !== 26 && code !== 27) {
+      console.warn("Could not migrate legacy votingcodes indexes:", error);
+    }
+  }
+}
+
 export async function connectMongo(
   source: NodeJS.ProcessEnv = process.env,
 ): Promise<typeof mongoose> {
@@ -113,6 +167,7 @@ export async function connectMongo(
     })
     .then(async (conn) => {
       await migrateLegacyUserIndexes();
+      await migrateLegacyVotingCodeIndexes();
       return conn;
     })
     .catch((error: unknown) => {

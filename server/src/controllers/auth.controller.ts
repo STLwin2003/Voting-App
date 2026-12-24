@@ -3,9 +3,17 @@ import type { RequestHandler, Response } from "express";
 import { SignJWT } from "jose";
 import mongoose from "mongoose";
 import { z } from "zod";
-import { parseAuthEnvironment, type AuthEnvironment } from "../config/env.js";
+import { env, parseAuthEnvironment, type AuthEnvironment } from "../config/env.js";
 import { toMongoSafeUser } from "../middleware/auth.middleware.js";
-import { AuthSessionModel, MajorModel, OtpTokenModel, UserModel, type IUser } from "../models/index.js";
+import {
+  AuthSessionModel,
+  MajorModel,
+  OtpTokenModel,
+  StudentRecordModel,
+  UserModel,
+  type IStudentRecord,
+  type IUser,
+} from "../models/index.js";
 import {
   generateOtpCode,
   isMongoDuplicateError,
@@ -15,6 +23,11 @@ import {
   sha256Hex,
 } from "../services/election-rules.service.js";
 import { createSmtpMailer, type OtpMailer } from "../services/mailer.service.js";
+import {
+  extractDuplicateKeyField,
+  normalizeStudentNameForMatch,
+  runWithOptionalTransaction,
+} from "../services/voting-code.service.js";
 import { HttpError } from "../utils/http-error.js";
 import { hashPassword, verifyPassword } from "../utils/password.js";
 import { ttlToMilliseconds } from "../utils/token-ttl.js";
@@ -48,6 +61,13 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function assertAllowedOrigin(originHeader: string | undefined): void {
+  if (!originHeader) return;
+  if (!env.corsOrigins.includes(originHeader)) {
+    throw new HttpError(403, "Cross-origin request rejected");
+  }
+}
+
 function sessionDurationMs(cfg: AuthEnvironment, rememberMe: boolean): number {
   const full = ttlToMilliseconds(cfg.refreshTokenTtl);
   return rememberMe ? full : Math.min(full, 24 * 60 * 60 * 1_000);
@@ -58,7 +78,7 @@ const verifyOtpSchema = z
   .object({
     email: z.string().trim().email().max(255),
     code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code"),
-    purpose: z.enum(["EMAIL_VERIFY", "PASSWORD_RESET"]).default("PASSWORD_RESET"),
+    purpose: z.literal("PASSWORD_RESET").default("PASSWORD_RESET"),
   })
   .strict();
 const resetPasswordSchema = z
@@ -99,6 +119,25 @@ export function createAuthController(options: AuthControllerOptions = {}) {
   const mailer = options.mailer ?? createSmtpMailer();
   const getConfig = options.getConfig ?? parseAuthEnvironment;
 
+  async function issueAuthSession(
+    res: Response,
+    user: IUser,
+    cfg: AuthEnvironment,
+    rememberMe: boolean,
+  ): Promise<string> {
+    const refreshToken = randomBytes(32).toString("base64url");
+    await AuthSessionModel.create({
+      userId: user._id,
+      familyId: randomUUID(),
+      refreshTokenHash: sha256Hex(refreshToken),
+      rememberMe,
+      expiresAt: new Date(Date.now() + sessionDurationMs(cfg, rememberMe)),
+      revokedAt: null,
+    });
+    setRefreshCookie(res, refreshToken, cfg, rememberMe);
+    return signAccessToken(user._id.toString(), cfg);
+  }
+
   const register: RequestHandler = async (req, res) => {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -107,55 +146,126 @@ export function createAuthController(options: AuthControllerOptions = {}) {
     if (!mongoose.isValidObjectId(parsed.data.major_id)) {
       throw new HttpError(400, "Select a valid active major");
     }
+    const cfg = getConfig();
     const major = await MajorModel.findOne({ _id: parsed.data.major_id, isActive: true }).lean();
     if (!major) throw new HttpError(400, "Select an active major");
 
     const email = normalizeEmail(parsed.data.email);
-    const rollNumber = normalizeRollNumber(parsed.data.roll_number);
+    const rollNumber = normalizeRollNumber(parsed.data.roll_number.replace(/\s+/g, " "));
+    const normalizedName = normalizeStudentNameForMatch(parsed.data.name);
+
+    // Validate student identity against the official admin-imported student roster.
+    const studentRecord = await StudentRecordModel.findOne({ rollNumber }).lean<IStudentRecord | null>();
+    if (!studentRecord) {
+      throw new HttpError(
+        403,
+        "Student record not found in the official imported roster. Please check your Roll No. or contact the administrator.",
+      );
+    }
+    if (studentRecord.status !== "ACTIVE") {
+      throw new HttpError(
+        403,
+        "Your student record is currently disabled for registration. Please contact the administrator.",
+      );
+    }
+    if (studentRecord.normalizedName !== normalizedName) {
+      throw new HttpError(
+        403,
+        "Full name does not match the official student record.",
+      );
+    }
+    if (studentRecord.majorId.toString() !== major._id.toString()) {
+      throw new HttpError(
+        403,
+        "Selected major does not match the official student record.",
+      );
+    }
+    if (studentRecord.email && studentRecord.email !== email) {
+      throw new HttpError(
+        403,
+        "Email address does not match the official student record.",
+      );
+    }
+    if (studentRecord.registeredUserId !== null) {
+      throw new HttpError(
+        409,
+        "An account has already been registered for this student.",
+      );
+    }
+
     const passwordHash = await hashPassword(parsed.data.password);
+    const now = new Date();
+    const newUserId = new mongoose.Types.ObjectId();
 
     let created: IUser;
     try {
-      const doc = await UserModel.create({
-        name: parsed.data.name,
-        email,
-        emailVerified: false,
-        emailVerifiedAt: null,
-        rollNumber,
-        majorId: major._id,
-        departmentName: null,
-        position: null,
-        passwordHash,
-        role: "STUDENT",
-        adminPermission: null,
-        status: "ACTIVE",
+      created = await runWithOptionalTransaction(async (dbSession) => {
+        // Atomically claim the roster record so concurrent registrations cannot create duplicates.
+        const claimOpts = dbSession ? { new: true, session: dbSession } : { new: true };
+        const claimed = await StudentRecordModel.findOneAndUpdate(
+          { _id: studentRecord._id, status: "ACTIVE", registeredUserId: null },
+          { $set: { registeredUserId: newUserId, registeredAt: now } },
+          claimOpts,
+        );
+        if (!claimed) {
+          throw new HttpError(
+            409,
+            "An account has already been registered for this student.",
+          );
+        }
+
+        const userPayload = {
+          _id: newUserId,
+          name: studentRecord.name,
+          email,
+          emailVerified: false,
+          emailVerifiedAt: null,
+          rollNumber,
+          studentRecordId: studentRecord._id,
+          majorId: major._id,
+          departmentName: null,
+          position: null,
+          passwordHash,
+          role: "STUDENT" as const,
+          adminPermission: null,
+          status: "ACTIVE" as const,
+        };
+
+        try {
+          const [doc] = dbSession
+            ? await UserModel.create([userPayload], { session: dbSession })
+            : [await UserModel.create(userPayload)];
+          if (!doc) {
+            throw new HttpError(500, "Could not create student account");
+          }
+          return doc.toObject() as IUser;
+        } catch (userCreateError) {
+          if (!dbSession) {
+            await StudentRecordModel.updateOne(
+              { _id: studentRecord._id, registeredUserId: newUserId },
+              { $set: { registeredUserId: null, registeredAt: null } },
+            ).catch(() => undefined);
+          }
+          throw userCreateError;
+        }
       });
-      created = doc.toObject() as IUser;
     } catch (error) {
+      if (error instanceof HttpError) throw error;
       if (isMongoDuplicateError(error)) {
+        const dupField = extractDuplicateKeyField(error);
+        if (dupField?.includes("studentRecordId") || dupField?.includes("registeredUserId")) {
+          throw new HttpError(409, "An account has already been registered for this student.");
+        }
         throw new HttpError(409, "An account with this email or roll number already exists");
       }
       throw error;
     }
 
-    let verificationEmailSent = false;
-    if (mailer.isConfigured()) {
-      const code = generateOtpCode();
-      await OtpTokenModel.create({
-        userId: created._id,
-        email,
-        purpose: "EMAIL_VERIFY",
-        codeHash: sha256Hex(code),
-        expiresAt: new Date(Date.now() + 10 * 60_000),
-      });
-      await mailer.sendOtp({ to: email, code, purpose: "EMAIL_VERIFY" });
-      verificationEmailSent = true;
-    }
-
+    const accessToken = await issueAuthSession(res, created, cfg, true);
     res.status(201).json({
       success: true,
+      accessToken,
       user: toMongoSafeUser(created),
-      verificationEmailSent,
     });
   };
 
@@ -176,20 +286,10 @@ export function createAuthController(options: AuthControllerOptions = {}) {
     }
 
     const cfg = getConfig();
-    const refreshToken = randomBytes(32).toString("base64url");
-    await AuthSessionModel.create({
-      userId: user._id,
-      familyId: randomUUID(),
-      refreshTokenHash: sha256Hex(refreshToken),
-      rememberMe: true,
-      expiresAt: new Date(Date.now() + sessionDurationMs(cfg, true)),
-      revokedAt: null,
-    });
-
-    setRefreshCookie(res, refreshToken, cfg, true);
+    const accessToken = await issueAuthSession(res, user, cfg, true);
     res.json({
       success: true,
-      accessToken: await signAccessToken(user._id.toString(), cfg),
+      accessToken,
       user: toMongoSafeUser(user),
     });
   };
@@ -245,26 +345,41 @@ export function createAuthController(options: AuthControllerOptions = {}) {
   };
 
   const refresh: RequestHandler = async (req, res) => {
+    assertAllowedOrigin(req.headers.origin);
     const cfg = getConfig();
     const cookieToken = req.cookies?.[cfg.cookieName] as string | undefined;
     if (!cookieToken) throw new HttpError(401, "Refresh session missing");
 
     const now = new Date();
     const hash = sha256Hex(cookieToken);
-    const existing = await AuthSessionModel.findOne({
-      refreshTokenHash: hash,
-      revokedAt: null,
-      expiresAt: { $gt: now },
-    });
-    if (!existing) throw new HttpError(401, "Invalid or expired refresh session");
+    // Atomically rotate the refresh session so concurrent requests cannot mint duplicate tokens.
+    const existing = await AuthSessionModel.findOneAndUpdate(
+      { refreshTokenHash: hash, revokedAt: null, expiresAt: { $gt: now } },
+      { $set: { revokedAt: now } },
+      { new: true },
+    );
+    if (!existing) {
+      // Reuse detection: if a revoked token is presented again, revoke its entire session family.
+      const reused = await AuthSessionModel.findOne({ refreshTokenHash: hash }).lean();
+      if (reused && reused.revokedAt !== null) {
+        await AuthSessionModel.updateMany(
+          { familyId: reused.familyId, revokedAt: null },
+          { $set: { revokedAt: now } },
+        );
+      }
+      throw new HttpError(401, "Invalid or expired refresh session");
+    }
 
     const user = await UserModel.findById(existing.userId).lean<IUser | null>();
-    if (!user || user.status !== "ACTIVE") throw new HttpError(401, "Account inactive");
+    if (!user || user.status !== "ACTIVE") {
+      await AuthSessionModel.updateMany(
+        { familyId: existing.familyId, revokedAt: null },
+        { $set: { revokedAt: now } },
+      );
+      throw new HttpError(401, "Account inactive");
+    }
 
     const rememberMe = existing.rememberMe ?? true;
-    existing.revokedAt = now;
-    await existing.save();
-
     const newRefresh = randomBytes(32).toString("base64url");
     await AuthSessionModel.create({
       userId: user._id,
@@ -284,13 +399,18 @@ export function createAuthController(options: AuthControllerOptions = {}) {
   };
 
   const logout: RequestHandler = async (req, res) => {
+    assertAllowedOrigin(req.headers.origin);
     const cfg = getConfig();
     const cookieToken = req.cookies?.[cfg.cookieName] as string | undefined;
     if (cookieToken) {
-      await AuthSessionModel.updateOne(
-        { refreshTokenHash: sha256Hex(cookieToken), revokedAt: null },
-        { $set: { revokedAt: new Date() } },
-      );
+      const hash = sha256Hex(cookieToken);
+      const session = await AuthSessionModel.findOne({ refreshTokenHash: hash }).lean();
+      if (session) {
+        await AuthSessionModel.updateMany(
+          { familyId: session.familyId, revokedAt: null },
+          { $set: { revokedAt: new Date() } },
+        );
+      }
     }
     res.clearCookie(cfg.cookieName, {
       httpOnly: true,
@@ -304,35 +424,6 @@ export function createAuthController(options: AuthControllerOptions = {}) {
 
   const me: RequestHandler = (req, res) => {
     res.json({ success: true, user: req.mongoUser });
-  };
-
-  const sendVerificationOtp: RequestHandler = async (req, res) => {
-    const parsed = forgotSchema.safeParse(req.body);
-    if (!parsed.success) throw new HttpError(400, "Enter a valid email address");
-    if (!mailer.isConfigured()) {
-      throw new HttpError(
-        503,
-        "SMTP email delivery is not configured in server/.env. Configure SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, and SMTP_FROM.",
-      );
-    }
-    const email = normalizeEmail(parsed.data.email);
-    const user = await UserModel.findOne({ email, status: "ACTIVE" }).lean<IUser | null>();
-    if (user && !user.emailVerified) {
-      const code = generateOtpCode();
-      await OtpTokenModel.deleteMany({ userId: user._id, purpose: "EMAIL_VERIFY", usedAt: null });
-      await OtpTokenModel.create({
-        userId: user._id,
-        email,
-        purpose: "EMAIL_VERIFY",
-        codeHash: sha256Hex(code),
-        expiresAt: new Date(Date.now() + 10 * 60_000),
-      });
-      await mailer.sendOtp({ to: email, code, purpose: "EMAIL_VERIFY" });
-    }
-    res.json({
-      success: true,
-      message: "If the account exists and needs verification, a 6-digit code has been sent.",
-    });
   };
 
   const forgotPassword: RequestHandler = async (req, res) => {
@@ -389,17 +480,6 @@ export function createAuthController(options: AuthControllerOptions = {}) {
       throw new HttpError(400, "Incorrect verification code");
     }
 
-    if (parsed.data.purpose === "EMAIL_VERIFY") {
-      record.usedAt = now;
-      await record.save();
-      await UserModel.updateOne(
-        { _id: record.userId },
-        { $set: { emailVerified: true, emailVerifiedAt: now } },
-      );
-      res.json({ success: true, verified: true });
-      return;
-    }
-
     const resetToken = randomBytes(32).toString("base64url");
     record.resetTokenHash = sha256Hex(resetToken);
     record.resetTokenExpiresAt = new Date(now.getTime() + 15 * 60_000);
@@ -440,7 +520,6 @@ export function createAuthController(options: AuthControllerOptions = {}) {
     refresh,
     logout,
     me,
-    sendVerificationOtp,
     forgotPassword,
     verifyOtp,
     resetPassword,

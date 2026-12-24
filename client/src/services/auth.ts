@@ -5,6 +5,23 @@ let accessToken: string | undefined;
 let authenticatedUser: AuthUser | undefined;
 let sessionRestored = false;
 let sessionRestorePromise: Promise<AuthUser | undefined> | undefined;
+let tokenRefreshPromise: Promise<string | undefined> | undefined;
+const authListeners = new Set<(token: string | undefined, user: AuthUser | undefined) => void>();
+
+function notifyAuthListeners(): void {
+  for (const listener of authListeners) {
+    listener(accessToken, authenticatedUser);
+  }
+}
+
+export function subscribeAuthChange(
+  listener: (token: string | undefined, user: AuthUser | undefined) => void,
+): () => void {
+  authListeners.add(listener);
+  return () => {
+    authListeners.delete(listener);
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -78,7 +95,7 @@ export async function registerStudent(input: {
   majorId: string;
   rollNumber: string;
   password: string;
-}): Promise<{ user: AuthUser; verificationEmailSent: boolean }> {
+}): Promise<{ user: AuthUser }> {
   const response = await fetch(`${config.apiBaseUrl}/auth/register`, {
     method: "POST",
     credentials: "include",
@@ -92,12 +109,19 @@ export async function registerStudent(input: {
     }),
   });
   const body = await readResponse(response);
-  if (!isRecord(body) || !isAuthUser(body.user)) {
+  if (
+    !isRecord(body) ||
+    typeof body.accessToken !== "string" ||
+    !isAuthUser(body.user)
+  ) {
     throw new Error("Registration response was invalid");
   }
+  accessToken = body.accessToken;
+  authenticatedUser = body.user;
+  sessionRestored = true;
+  notifyAuthListeners();
   return {
     user: body.user,
-    verificationEmailSent: Boolean(body.verificationEmailSent),
   };
 }
 
@@ -125,6 +149,7 @@ export async function loginStudent(input: {
   accessToken = body.accessToken;
   authenticatedUser = body.user;
   sessionRestored = true;
+  notifyAuthListeners();
   return body.user;
 }
 
@@ -154,13 +179,13 @@ export async function loginAdmin(input: {
   accessToken = body.accessToken;
   authenticatedUser = body.user;
   sessionRestored = true;
+  notifyAuthListeners();
   return body.user;
 }
 
-export function restoreAuthSession(): Promise<AuthUser | undefined> {
-  if (sessionRestored) return Promise.resolve(authenticatedUser);
-  if (sessionRestorePromise) return sessionRestorePromise;
-  sessionRestorePromise = fetch(`${config.apiBaseUrl}/auth/refresh`, {
+export function refreshAccessToken(): Promise<string | undefined> {
+  if (tokenRefreshPromise) return tokenRefreshPromise;
+  tokenRefreshPromise = fetch(`${config.apiBaseUrl}/auth/refresh`, {
     method: "POST",
     credentials: "include",
   })
@@ -180,12 +205,61 @@ export function restoreAuthSession(): Promise<AuthUser | undefined> {
       }
       accessToken = body.accessToken;
       authenticatedUser = body.user;
-      return body.user;
+      sessionRestored = true;
+      notifyAuthListeners();
+      return body.accessToken;
     })
     .catch(() => {
       clearAccessToken();
       return undefined;
     })
+    .finally(() => {
+      tokenRefreshPromise = undefined;
+    });
+  return tokenRefreshPromise;
+}
+
+export async function authorizedFetch(
+  input: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  let token = accessToken;
+  if (!token) {
+    token = await refreshAccessToken();
+  }
+  const makeHeaders = (bearer: string | undefined): Headers => {
+    const headers = new Headers(init.headers);
+    if (bearer) {
+      headers.set("Authorization", `Bearer ${bearer}`);
+    }
+    return headers;
+  };
+
+  let response = await fetch(input, {
+    ...init,
+    credentials: "include",
+    headers: makeHeaders(token),
+  });
+
+  if (response.status === 401) {
+    const freshToken = await refreshAccessToken();
+    if (freshToken) {
+      response = await fetch(input, {
+        ...init,
+        credentials: "include",
+        headers: makeHeaders(freshToken),
+      });
+    }
+  }
+
+  return response;
+}
+
+export function restoreAuthSession(): Promise<AuthUser | undefined> {
+  if (sessionRestored) return Promise.resolve(authenticatedUser);
+  if (sessionRestorePromise) return sessionRestorePromise;
+  sessionRestorePromise = refreshAccessToken()
+    .then(() => authenticatedUser)
     .finally(() => {
       sessionRestored = true;
       sessionRestorePromise = undefined;
@@ -219,23 +293,11 @@ export async function forgotPassword(email: string): Promise<string> {
     : "Verification code requested.";
 }
 
-export async function sendVerificationOtp(email: string): Promise<string> {
-  const response = await fetch(`${config.apiBaseUrl}/auth/send-verification-otp`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email }),
-  });
-  const body = await readResponse(response);
-  return isRecord(body) && typeof body.message === "string"
-    ? body.message
-    : "Verification code requested.";
-}
-
 export async function verifyOtp(input: {
   email: string;
   code: string;
-  purpose: "EMAIL_VERIFY" | "PASSWORD_RESET";
-}): Promise<{ verified?: boolean; resetToken?: string }> {
+  purpose: "PASSWORD_RESET";
+}): Promise<{ resetToken?: string }> {
   const response = await fetch(`${config.apiBaseUrl}/auth/verify-otp`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -244,7 +306,6 @@ export async function verifyOtp(input: {
   const body = await readResponse(response);
   if (!isRecord(body)) throw new Error("Invalid verification response");
   return {
-    ...(typeof body.verified === "boolean" ? { verified: body.verified } : {}),
     ...(typeof body.resetToken === "string" ? { resetToken: body.resetToken } : {}),
   };
 }
@@ -271,6 +332,7 @@ export function getAccessToken(): string | undefined {
 export function clearAccessToken(): void {
   accessToken = undefined;
   authenticatedUser = undefined;
+  notifyAuthListeners();
 }
 
 export function getAuthenticatedUser(): AuthUser | undefined {

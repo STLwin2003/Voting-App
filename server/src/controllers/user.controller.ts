@@ -7,12 +7,17 @@ import {
   AuthSessionModel,
   MajorModel,
   ParticipationModel,
+  StudentRecordModel,
   UserModel,
+  VotingCodeModel,
+  VotingCodeUsageModel,
   VotingSessionModel,
   type AdminPermission,
   type AppRole,
   type IMajor,
+  type IStudentRecord,
   type IUser,
+  type IVotingCode,
 } from "../models/index.js";
 import {
   assertCanManageUser,
@@ -24,6 +29,7 @@ import {
   normalizeOptionalText,
   normalizeRollNumber,
 } from "../services/election-rules.service.js";
+import { normalizeStudentNameForMatch } from "../services/voting-code.service.js";
 import { HttpError } from "../utils/http-error.js";
 import { hashPassword } from "../utils/password.js";
 
@@ -39,11 +45,6 @@ const optionalEmailSchema = z
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : null;
   });
-
-const optionalPasswordSchema = z
-  .union([z.string().min(6, "Password must be at least 6 characters").max(128), z.literal(""), z.null()])
-  .optional()
-  .transform((value) => (typeof value === "string" && value.length > 0 ? value : null));
 
 const baseCreateFields = {
   name: z.string().trim().min(1, "Full name is required").max(255),
@@ -67,7 +68,7 @@ export const createUserSchema = z.discriminatedUnion("role", [
       departmentName: z.string().trim().min(1, "Department is required").max(255),
       position: z.string().trim().max(255).nullable().optional(),
       email: optionalEmailSchema,
-      password: optionalPasswordSchema,
+      password: z.string().min(6, "Password must be at least 6 characters").max(128),
       status: z.enum(["ACTIVE", "PENDING", "SUSPENDED"]).optional().default("ACTIVE"),
     })
     .strict(),
@@ -147,7 +148,7 @@ function parseAdminPermissionFilter(raw: unknown): AdminPermission | null {
 
 function adminAccountLabel(role: AppRole, adminPermission: AdminPermission | null): string {
   if (role === "SUPER_ADMIN") return "Super Admin";
-  return adminPermission === "READ_WRITE" ? "Read and Write" : "Read Only";
+  return adminPermission === "READ_WRITE" ? "Super Admin" : "Admin";
 }
 
 function normalizeStoredAdminName(raw: string): string {
@@ -171,14 +172,34 @@ export const listUsers: RequestHandler = async (req, res) => {
     throw new HttpError(403, "Insufficient permissions");
   }
 
-  const [users, majors, s1Session, s2Session] = await Promise.all([
-    UserModel.find().sort({ role: 1, createdAt: -1 }).lean<IUser[]>(),
+  const mongoFilter: Record<string, unknown> = {};
+  if (!isSuperAdmin) {
+    mongoFilter.role = roles
+      ? { $in: [...roles] }
+      : { $in: ["STUDENT", "STAFF"] };
+  } else if (roles) {
+    mongoFilter.role = { $in: [...roles] };
+  }
+  if (adminPermission !== null) {
+    mongoFilter.role = "ADMIN";
+    mongoFilter.adminPermission = adminPermission;
+  }
+  if (status !== "ALL") {
+    mongoFilter.status = status;
+  }
+
+  const [users, majors, s1Session, s2Session, votingCodes] = await Promise.all([
+    UserModel.find(mongoFilter).select("-passwordHash").sort({ role: 1, createdAt: -1 }).lean<IUser[]>(),
     MajorModel.find().lean<IMajor[]>(),
     VotingSessionModel.findOne({ electionMode: "BY_MAJOR" }).sort({ createdAt: -1 }).lean(),
     VotingSessionModel.findOne({ electionMode: "WHOLE" }).sort({ createdAt: -1 }).lean(),
+    VotingCodeModel.find({}, { userId: 1, codeHint: 1, status: 1, generatedAt: 1 }).lean<
+      Array<Pick<IVotingCode, "userId" | "codeHint" | "status" | "generatedAt">>
+    >(),
   ]);
 
   const majorMap = new Map(majors.map((m) => [m._id.toString(), m]));
+  const codeMap = new Map(votingCodes.map((c) => [c.userId.toString(), c]));
   const [s1Parts, s2Parts] = await Promise.all([
     s1Session
       ? ParticipationModel.find({ sessionId: s1Session._id }, { voterId: 1 }).lean()
@@ -194,6 +215,7 @@ export const listUsers: RequestHandler = async (req, res) => {
     .filter((u) => isSuperAdmin || isVoterRole(u.role))
     .map((u) => {
       const major = u.majorId ? majorMap.get(u.majorId.toString()) : undefined;
+      const code = codeMap.get(u._id.toString());
       const isStudent = u.role === "STUDENT";
       const isVoter = isVoterRole(u.role);
       const s1Voted = isStudent && s1Session ? s1Set.has(u._id.toString()) : null;
@@ -210,6 +232,8 @@ export const listUsers: RequestHandler = async (req, res) => {
         majorCode: major?.code ?? "—",
         s1Voted,
         s2Voted,
+        hasVotingCode: isStudent ? Boolean(code && code.status === "ACTIVE") : null,
+        votingCodeHint: isStudent && code?.status === "ACTIVE" ? code.codeHint : null,
       };
     })
     .filter((r) => {
@@ -269,7 +293,9 @@ export const createUser: RequestHandler = async (req, res) => {
 
   const data = parsed.data;
   let rollNumber: string | null = null;
+  let studentRecordId: mongoose.Types.ObjectId | null = null;
   let majorId: mongoose.Types.ObjectId | null = null;
+  let majorDocForRoster: { _id: mongoose.Types.ObjectId; code: string; name: string } | null = null;
   let departmentName: string | null = null;
   let position: string | null = null;
   let adminPermission: AdminPermission | null = null;
@@ -277,23 +303,75 @@ export const createUser: RequestHandler = async (req, res) => {
   let normalizedAdminName: string | null = null;
   let passwordHash: string | null = null;
   let status: "ACTIVE" | "PENDING" | "SUSPENDED" = "ACTIVE";
+  const newUserId = new mongoose.Types.ObjectId();
+  let claimedExistingRosterId: mongoose.Types.ObjectId | null = null;
+  let createdRosterId: mongoose.Types.ObjectId | null = null;
 
   let storedName = data.name.trim();
   if (data.role === "STUDENT") {
     email = normalizeEmail(data.email);
-    rollNumber = normalizeRollNumber(data.rollNumber);
+    rollNumber = normalizeRollNumber(data.rollNumber.replace(/\s+/g, " "));
     passwordHash = await hashPassword(data.password);
     if (data.majorId) {
       if (!mongoose.isValidObjectId(data.majorId)) throw new HttpError(400, "Invalid major ID");
-      const major = await MajorModel.findById(data.majorId).lean();
+      const major = await MajorModel.findById(data.majorId).lean<IMajor | null>();
       if (!major) throw new HttpError(400, "Major not found");
       majorId = major._id;
+      majorDocForRoster = { _id: major._id, code: major.code, name: major.name };
+    }
+    const existingRecord = await StudentRecordModel.findOne({ rollNumber }).lean<IStudentRecord | null>();
+    if (existingRecord) {
+      if (existingRecord.registeredUserId !== null) {
+        throw new HttpError(409, "A student account is already registered for this roll number");
+      }
+      if (existingRecord.email && existingRecord.email !== email) {
+        throw new HttpError(
+          409,
+          "Email does not match the imported student roster record for this roll number",
+        );
+      }
+      const claimed = await StudentRecordModel.findOneAndUpdate(
+        { _id: existingRecord._id, registeredUserId: null },
+        { $set: { registeredUserId: newUserId, registeredAt: new Date() } },
+        { new: true },
+      );
+      if (!claimed) {
+        throw new HttpError(409, "A student account is already registered for this roll number");
+      }
+      claimedExistingRosterId = existingRecord._id;
+      studentRecordId = existingRecord._id;
+      if (!majorId) majorId = existingRecord.majorId;
+    } else if (majorDocForRoster) {
+      try {
+        const rosterDoc = await StudentRecordModel.create({
+          rollNumber,
+          name: storedName,
+          normalizedName: normalizeStudentNameForMatch(storedName),
+          email,
+          majorId: majorDocForRoster._id,
+          majorCode: majorDocForRoster.code,
+          majorName: majorDocForRoster.name,
+          yearLabel: extractYearFromRollNumber(rollNumber),
+          status: "ACTIVE",
+          sourceFilename: "manual-admin-entry",
+          importedBy: new mongoose.Types.ObjectId(req.mongoUser!.id),
+          registeredUserId: newUserId,
+          registeredAt: new Date(),
+        });
+        createdRosterId = rosterDoc._id;
+        studentRecordId = rosterDoc._id;
+      } catch (error) {
+        if (isMongoDuplicateError(error)) {
+          throw new HttpError(409, "A student roster record with this email or roll number already exists");
+        }
+        throw error;
+      }
     }
   } else if (data.role === "STAFF") {
     departmentName = data.departmentName.trim();
     position = normalizeOptionalText(data.position);
     email = data.email ? normalizeEmail(data.email) : null;
-    passwordHash = data.password ? await hashPassword(data.password) : null;
+    passwordHash = await hashPassword(data.password);
     status = data.status ?? "ACTIVE";
   } else if (data.role === "ADMIN" || data.role === "SUPER_ADMIN") {
     storedName = normalizeStoredAdminName(data.name);
@@ -317,10 +395,12 @@ export const createUser: RequestHandler = async (req, res) => {
 
   try {
     const doc = await UserModel.create({
+      _id: newUserId,
       name: storedName,
       normalizedAdminName,
       email,
       rollNumber,
+      studentRecordId,
       majorId,
       departmentName,
       position,
@@ -333,16 +413,25 @@ export const createUser: RequestHandler = async (req, res) => {
     const subtitleDetail =
       data.role === "STAFF"
         ? departmentName ?? (email ?? "")
-        : email ?? (data.role === "ADMIN" ? (adminPermission === "READ" ? "Read Only" : "Read and Write") : "Super Admin");
+        : email ?? (data.role === "ADMIN" ? (adminPermission === "READ" ? "Admin" : "Super Admin") : "Super Admin");
     await ActivityLogModel.create({
       kind: "USER_CREATED",
-      title: `${ROLE_LABELS[data.role]}${data.role === "ADMIN" ? ` (${adminPermission === "READ" ? "Read Only" : "Read/Write"})` : ""} account created`,
+      title: `${ROLE_LABELS[data.role]}${data.role === "ADMIN" ? ` (${adminPermission === "READ" ? "Admin" : "Super Admin"})` : ""} account created`,
       subtitle: subtitleDetail ? `${storedName} (${subtitleDetail})` : storedName,
       sessionId: null,
       at: new Date(),
     });
     res.status(201).json({ success: true, user: toMongoSafeUser(doc.toObject() as IUser) });
   } catch (error) {
+    if (claimedExistingRosterId) {
+      await StudentRecordModel.updateOne(
+        { _id: claimedExistingRosterId, registeredUserId: newUserId },
+        { $set: { registeredUserId: null, registeredAt: null } },
+      ).catch(() => undefined);
+    }
+    if (createdRosterId) {
+      await StudentRecordModel.findByIdAndDelete(createdRosterId).catch(() => undefined);
+    }
     if (isMongoDuplicateError(error)) {
       throw new HttpError(
         409,
@@ -507,6 +596,22 @@ export const updateUser: RequestHandler = async (req, res) => {
     user.adminPermission = null;
   }
 
+  if (nextRole === "STUDENT" && user.studentRecordId) {
+    const conflictingRoster = await StudentRecordModel.exists({
+      _id: { $ne: user.studentRecordId },
+      $or: [
+        ...(user.rollNumber ? [{ rollNumber: user.rollNumber }] : []),
+        ...(user.email ? [{ email: user.email }] : []),
+      ],
+    });
+    if (conflictingRoster) {
+      throw new HttpError(
+        409,
+        "Another student roster record already uses this roll number or email",
+      );
+    }
+  }
+
   try {
     await user.save();
   } catch (error) {
@@ -525,6 +630,27 @@ export const updateUser: RequestHandler = async (req, res) => {
 
   if (user.status === "SUSPENDED" || user.status === "PENDING") {
     await AuthSessionModel.updateMany({ userId: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  }
+  if (nextRole === "STUDENT" && user.studentRecordId) {
+    const rosterUpdate: Record<string, unknown> = {
+      name: user.name,
+      normalizedName: normalizeStudentNameForMatch(user.name),
+      rollNumber: user.rollNumber,
+      email: user.email,
+      yearLabel: extractYearFromRollNumber(user.rollNumber),
+    };
+    if (user.majorId) {
+      const m = await MajorModel.findById(user.majorId).lean<IMajor | null>();
+      if (m) {
+        rosterUpdate.majorId = m._id;
+        rosterUpdate.majorCode = m.code;
+        rosterUpdate.majorName = m.name;
+      }
+    }
+    await StudentRecordModel.updateOne(
+      { _id: user.studentRecordId, registeredUserId: user._id },
+      { $set: rosterUpdate },
+    );
   }
   if (nextRole === "ADMIN" || nextRole === "SUPER_ADMIN" || previousRole === "ADMIN" || previousRole === "SUPER_ADMIN") {
     const accessLabel = adminAccountLabel(nextRole, user.adminPermission);
@@ -580,11 +706,21 @@ export const deleteUser: RequestHandler = async (req, res) => {
     targetId: user._id.toString(),
     action: "delete",
   });
-  const voted = await ParticipationModel.exists({ voterId: user._id });
-  if (voted) {
+  const [voted, codeUsed] = await Promise.all([
+    ParticipationModel.exists({ voterId: user._id }),
+    VotingCodeUsageModel.exists({ userId: user._id }),
+  ]);
+  if (voted || codeUsed) {
     throw new HttpError(409, "User has recorded voting participation; suspend instead of deleting");
   }
-  await AuthSessionModel.deleteMany({ userId: user._id });
+  await Promise.all([
+    AuthSessionModel.deleteMany({ userId: user._id }),
+    VotingCodeModel.deleteMany({ userId: user._id }),
+    StudentRecordModel.updateMany(
+      { registeredUserId: user._id },
+      { $set: { registeredUserId: null, registeredAt: null } },
+    ),
+  ]);
   await UserModel.findByIdAndDelete(user._id);
   if (user.role === "ADMIN" || user.role === "SUPER_ADMIN") {
     await ActivityLogModel.create({

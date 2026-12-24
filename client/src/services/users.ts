@@ -1,6 +1,6 @@
 import { config } from "../lib/config";
 import type { AdminPermission, UserRole } from "../types/auth";
-import { getAccessToken } from "./auth";
+import { authorizedFetch, getAccessToken } from "./auth";
 
 export interface AdminUserRow {
   id: string;
@@ -18,6 +18,8 @@ export interface AdminUserRow {
   status: "ACTIVE" | "PENDING" | "SUSPENDED";
   s1Voted: boolean | null;
   s2Voted: boolean | null;
+  hasVotingCode?: boolean | null;
+  votingCodeHint?: string | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -26,13 +28,10 @@ export async function usersApi(
   path: string,
   init: RequestInit = {},
 ): Promise<Record<string, unknown>> {
-  const token = getAccessToken();
-  if (!token) throw new Error("Sign in to continue");
-  const res = await fetch(`${config.apiBaseUrl}/admin/users${path}`, {
+  if (!getAccessToken()) throw new Error("Sign in to continue");
+  const res = await authorizedFetch(`${config.apiBaseUrl}/admin/users${path}`, {
     ...init,
-    credentials: "include",
     headers: {
-      Authorization: `Bearer ${token}`,
       ...(init.body ? { "Content-Type": "application/json" } : {}),
       ...init.headers,
     },

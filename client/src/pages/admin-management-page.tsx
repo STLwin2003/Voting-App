@@ -44,7 +44,7 @@ import "./admin-dashboard-page.css";
 import "./admin-pages-redesign.css";
 
 type DrawerMode = "create" | "edit" | "reset";
-type AccessFilter = "ALL" | "SUPER_ADMIN" | "READ_WRITE" | "READ";
+type AccessFilter = "ALL" | "SUPER_ADMIN" | "READ";
 type StatusFilter = "ALL" | UserStatus;
 
 export function AdminManagementPage() {
@@ -55,15 +55,17 @@ export function AdminManagementPage() {
 }
 
 function roleLabel(row: AdminUserRow): string {
-  if (row.role === "SUPER_ADMIN") return "Super Admin";
-  return row.adminPermission === "READ_WRITE" ? "Committee Admin" : "Observer Admin";
+  if (row.role === "SUPER_ADMIN" || row.adminPermission === "READ_WRITE") {
+    return "Super Admin";
+  }
+  return "Admin";
 }
 
 function permissionLabel(row: AdminUserRow): { text: string; isWrite: boolean } {
   if (row.role === "SUPER_ADMIN" || row.adminPermission === "READ_WRITE") {
-    return { text: "Read and Write", isWrite: true };
+    return { text: "Super Admin", isWrite: true };
   }
-  return { text: "Read Only", isWrite: false };
+  return { text: "Admin", isWrite: false };
 }
 
 function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
@@ -127,10 +129,9 @@ function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
   const filteredAdmins = useMemo(() => {
     const query = search.trim().toLowerCase();
     return admins.filter((row) => {
-      if (accessFilter === "SUPER_ADMIN" && row.role !== "SUPER_ADMIN") return false;
       if (
-        accessFilter === "READ_WRITE" &&
-        !(row.role === "ADMIN" && row.adminPermission === "READ_WRITE")
+        accessFilter === "SUPER_ADMIN" &&
+        !(row.role === "SUPER_ADMIN" || row.adminPermission === "READ_WRITE")
       ) {
         return false;
       }
@@ -279,7 +280,7 @@ function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
           adminPermission: permission,
           ...(trimmedEmail ? { email: trimmedEmail } : {}),
         });
-        const label = permission === "READ_WRITE" ? "Read and Write" : "Read Only";
+        const label = permission === "READ_WRITE" ? "Super Admin" : "Admin";
         setDrawerOpen(false);
         resetFormFields();
         setNotice(`Created admin account for ${created.name} (${label}).`);
@@ -409,7 +410,7 @@ function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
 
         <article className="cc-content-card cc-dashboard-stat">
           <div className="st-kpi-head">
-            <h2>Read and Write</h2>
+            <h2>Super Admin</h2>
             <span className="st-kpi-icon is-gold" aria-hidden="true">
               <IconShieldLock width={18} height={18} />
             </span>
@@ -422,7 +423,7 @@ function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
 
         <article className="cc-content-card cc-dashboard-stat">
           <div className="st-kpi-head">
-            <h2>Read Only</h2>
+            <h2>Admin</h2>
             <span className="st-kpi-icon is-slate" aria-hidden="true">
               <IconEye width={18} height={18} />
             </span>
@@ -463,8 +464,7 @@ function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
         >
           <option value="ALL">Access: All</option>
           <option value="SUPER_ADMIN">Super Admin</option>
-          <option value="READ_WRITE">Read and Write</option>
-          <option value="READ">Read Only</option>
+          <option value="READ">Admin</option>
         </select>
         <select
           id="admin-status-filter"
@@ -752,7 +752,7 @@ function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
                             <div className="ca-perm-top">
                               <span className="ca-perm-title">
                                 <IconEye width={18} height={18} />
-                                <span>Read Only</span>
+                                <span>Admin</span>
                               </span>
                               <span className="ca-radio-dot" aria-hidden="true" />
                             </div>
@@ -772,7 +772,7 @@ function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
                             <div className="ca-perm-top">
                               <span className="ca-perm-title">
                                 <IconEditNote width={18} height={18} />
-                                <span>Read and Write</span>
+                                <span>Super Admin</span>
                               </span>
                               <span className="ca-radio-dot" aria-hidden="true" />
                             </div>

@@ -7,6 +7,8 @@ export const getHealth: RequestHandler = async (_req, res) => {
     success: db.connected,
     status: db.connected ? "ok" : "degraded",
     database: "mongodb",
+    uptimeSeconds: Math.floor(process.uptime()),
+    timestamp: new Date().toISOString(),
     ...db,
   });
 };

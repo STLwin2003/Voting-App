@@ -21,7 +21,7 @@ describe("authentication environment validation", () => {
 
   it("provides safe token and cookie defaults", () => {
     expect(parseAuthEnvironment(validEnv)).toMatchObject({
-      accessTokenTtl: "15m",
+      accessTokenTtl: "2d",
       refreshTokenTtl: "1d",
       cookieName: "voting_refresh_token",
       cookieSameSite: "lax",
@@ -58,11 +58,17 @@ describe("authentication environment validation", () => {
     ).toThrow("AUTH_COOKIE_SECURE must be true in production");
   });
 
-  it("keeps configured access-token lifetimes short", () => {
-    expect(() =>
+  it("allows up to 2d access-token lifetime and rejects longer values", () => {
+    expect(
       parseAuthEnvironment({
         ...validEnv,
         ACCESS_TOKEN_TTL: "2d",
+      }).accessTokenTtl,
+    ).toBe("2d");
+    expect(() =>
+      parseAuthEnvironment({
+        ...validEnv,
+        ACCESS_TOKEN_TTL: "3d",
       }),
     ).toThrow();
   });

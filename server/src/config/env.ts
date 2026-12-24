@@ -6,9 +6,19 @@ const envSchema = z.object({
     .default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   CORS_ORIGINS: z.string().default("http://localhost:5173"),
+  TRUST_PROXY: z.string().trim().optional(),
 });
 
 const parsedEnv = envSchema.parse(process.env);
+
+function parseTrustProxy(raw: string | undefined): boolean | number | string {
+  if (!raw) return false;
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  const asNum = Number(raw);
+  if (Number.isInteger(asNum) && asNum >= 0) return asNum;
+  return raw;
+}
 
 export const env = {
   nodeEnv: parsedEnv.NODE_ENV,
@@ -16,6 +26,7 @@ export const env = {
   corsOrigins: parsedEnv.CORS_ORIGINS.split(",")
     .map((origin) => origin.trim())
     .filter(Boolean),
+  trustProxy: parseTrustProxy(parsedEnv.TRUST_PROXY),
 };
 
 const authEnvSchema = z.object({
@@ -27,9 +38,9 @@ const authEnvSchema = z.object({
     .regex(/^\d+[smhd]$/)
     .refine((value) => {
       const lifetime = tokenTtlMilliseconds(value);
-      return lifetime >= 1_000 && lifetime <= 86_400_000;
+      return lifetime >= 1_000 && lifetime <= 2 * 86_400_000;
     })
-    .default("15m"),
+    .default("2d"),
   REFRESH_TOKEN_TTL: z
     .string()
     .regex(/^\d+[smhd]$/)
@@ -45,6 +56,7 @@ const authEnvSchema = z.object({
   AUTH_COOKIE_SAME_SITE: z.enum(["strict", "lax", "none"]).default("lax"),
   AUTH_COOKIE_SECURE: z.enum(["true", "false"]).optional(),
   AUTH_COOKIE_DOMAIN: z.string().trim().min(1).optional(),
+  VOTING_CODE_SECRET: z.string().min(32).optional(),
 });
 
 function tokenTtlMilliseconds(value: string): number {
@@ -74,6 +86,7 @@ export type AuthEnvironment = {
   cookieSameSite: "strict" | "lax" | "none";
   cookieSecure: boolean;
   cookieDomain?: string;
+  votingCodeSecret?: string;
 };
 
 export function parseAuthEnvironment(
@@ -114,6 +127,9 @@ export function parseAuthEnvironment(
     cookieSecure,
     ...(parsed.AUTH_COOKIE_DOMAIN
       ? { cookieDomain: parsed.AUTH_COOKIE_DOMAIN }
+      : {}),
+    ...(parsed.VOTING_CODE_SECRET
+      ? { votingCodeSecret: parsed.VOTING_CODE_SECRET }
       : {}),
   };
 }

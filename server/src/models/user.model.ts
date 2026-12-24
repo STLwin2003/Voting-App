@@ -13,6 +13,7 @@ export interface IUser {
   emailVerified: boolean;
   emailVerifiedAt: Date | null;
   rollNumber: string | null;
+  studentRecordId: Types.ObjectId | null;
   majorId: Types.ObjectId | null;
   departmentName: string | null;
   position: string | null;
@@ -32,6 +33,7 @@ const userSchema = new Schema<IUser>(
     emailVerified: { type: Boolean, default: false },
     emailVerifiedAt: { type: Date, default: null },
     rollNumber: { type: String, default: null, trim: true, uppercase: true, maxlength: 100 },
+    studentRecordId: { type: Schema.Types.ObjectId, ref: "StudentRecord", default: null },
     majorId: { type: Schema.Types.ObjectId, ref: "Major", default: null, index: true },
     departmentName: { type: String, default: null, trim: true, maxlength: 255 },
     position: { type: String, default: null, trim: true, maxlength: 255 },
@@ -64,6 +66,14 @@ userSchema.index(
   {
     unique: true,
     partialFilterExpression: { rollNumber: { $type: "string" } },
+  },
+);
+
+userSchema.index(
+  { studentRecordId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { studentRecordId: { $type: "objectId" } },
   },
 );
 

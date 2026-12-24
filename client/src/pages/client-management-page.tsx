@@ -52,6 +52,7 @@ function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
 
   const [editing, setEditing] = useState<AdminUserRow | null>(null);
   const [teacherName, setTeacherName] = useState("");
+  const [teacherPassword, setTeacherPassword] = useState("");
   const [department, setDepartment] = useState("CEIT");
   const [accountStatus, setAccountStatus] = useState<"ACTIVE" | "PENDING" | "SUSPENDED">("ACTIVE");
   const [saving, setSaving] = useState(false);
@@ -130,6 +131,7 @@ function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
   function resetForm() {
     setEditing(null);
     setTeacherName("");
+    setTeacherPassword("");
     setDepartment(defaultDept);
     setAccountStatus("ACTIVE");
     setFormNotice("");
@@ -139,6 +141,7 @@ function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
   function startEdit(row: AdminUserRow) {
     setEditing(row);
     setTeacherName(row.name);
+    setTeacherPassword("");
     setDepartment(row.departmentName ?? defaultDept);
     setAccountStatus(row.status);
     setFormNotice("");
@@ -156,6 +159,10 @@ function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
       setFormError("Teacher name is required.");
       return;
     }
+    if (!editing && teacherPassword.length < 6) {
+      setFormError("Password is required and must be at least 6 characters.");
+      return;
+    }
     setSaving(true);
     setFormError("");
     setFormNotice("");
@@ -169,6 +176,7 @@ function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
         setFormNotice(`Updated ${trimmedName} (${department}).`);
         setEditing(null);
         setTeacherName("");
+        setTeacherPassword("");
         setDepartment(defaultDept);
         setAccountStatus("ACTIVE");
       } else {
@@ -176,10 +184,12 @@ function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
           role: "STAFF",
           name: trimmedName,
           departmentName: department,
+          password: teacherPassword,
           status: accountStatus,
         });
         setFormNotice(`Created ${trimmedName} (${department}).`);
         setTeacherName("");
+        setTeacherPassword("");
         setDepartment(defaultDept);
         setAccountStatus("ACTIVE");
       }
@@ -363,6 +373,23 @@ function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
                 onChange={(e) => setTeacherName(e.target.value)}
               />
             </label>
+
+            {!editing && (
+              <label className="cm-field">
+                <span>Password (min 6 chars)</span>
+                <input
+                  id="input-teacher-password"
+                  type="password"
+                  required
+                  minLength={6}
+                  maxLength={128}
+                  disabled={!canWrite}
+                  placeholder="Set portal password"
+                  value={teacherPassword}
+                  onChange={(e) => setTeacherPassword(e.target.value)}
+                />
+              </label>
+            )}
 
             <label className="cm-field">
               <span>Department</span>

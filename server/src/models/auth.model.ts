@@ -24,6 +24,7 @@ const authSessionSchema = new Schema<IAuthSession>(
   },
   { timestamps: true, versionKey: false },
 );
+authSessionSchema.index({ userId: 1, revokedAt: 1 });
 
 export interface IOtpToken {
   _id: Types.ObjectId;
