@@ -1,5 +1,5 @@
 import { config } from "../lib/config";
-import { getAccessToken } from "./auth";
+import { authorizedFetch, getAccessToken } from "./auth";
 import type {
   ContestantCategory,
   ContestantImportPreview,
@@ -41,16 +41,8 @@ function isContestant(value: unknown): value is ContestantRecord {
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<unknown> {
-  const token = getAccessToken();
-  if (!token) throw new Error("Sign in with an administrator account to continue");
-  const response = await fetch(`${config.apiBaseUrl}${path}`, {
-    ...init,
-    credentials: "include",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...init.headers,
-    },
-  });
+  if (!getAccessToken()) throw new Error("Sign in with an administrator account to continue");
+  const response = await authorizedFetch(`${config.apiBaseUrl}${path}`, init);
   const body: unknown = await response.json().catch(() => undefined);
   if (!response.ok) {
     const message =

@@ -1,5 +1,5 @@
 import { config } from "../lib/config";
-import { getAccessToken } from "./auth";
+import { authorizedFetch, getAccessToken } from "./auth";
 
 export interface SystemSettings {
   enforceOneVotePerEmail: boolean;
@@ -13,13 +13,10 @@ export interface SystemSettings {
 }
 
 async function request(init: RequestInit = {}): Promise<SystemSettings> {
-  const token = getAccessToken();
-  if (!token) throw new Error("Sign in as an administrator to continue");
-  const response = await fetch(`${config.apiBaseUrl}/admin/settings`, {
+  if (!getAccessToken()) throw new Error("Sign in as an administrator to continue");
+  const response = await authorizedFetch(`${config.apiBaseUrl}/admin/settings`, {
     ...init,
-    credentials: "include",
     headers: {
-      Authorization: `Bearer ${token}`,
       ...(init.body ? { "Content-Type": "application/json" } : {}),
       ...init.headers,
     },

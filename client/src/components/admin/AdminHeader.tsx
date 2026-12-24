@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
+import { useRealtimeConnected } from "../../realtime/socket";
 import { getAuthenticatedUser, logoutSession } from "../../services/auth";
-import { unifiedElectionApi, type ElectionControlStatus } from "../../services/unified-election";
+import { useGetControlQuery } from "../../store/api";
 import { IconChevronDown, IconLogout, IconSearch } from "../icons/StitchIcons";
 
 function initials(name?: string): string {
@@ -23,22 +24,8 @@ export function AdminHeader({
   const user = getAuthenticatedUser();
   const [query, setQuery] = useState("");
   const [menuExpanded, setMenuExpanded] = useState(false);
-  const [control, setControl] = useState<ElectionControlStatus | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    void unifiedElectionApi
-      .control()
-      .then((c) => {
-        if (active) setControl(c);
-      })
-      .catch(() => {
-        // Unified control table may be unmigrated (Decision 9 hold) — leave pill neutral
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const { data: control } = useGetControlQuery();
+  const realtimeConnected = useRealtimeConnected();
 
   function submitSearch(event: FormEvent) {
     event.preventDefault();
@@ -55,10 +42,12 @@ export function AdminHeader({
   const baseRoleLabel = user?.displayRole ?? user?.role ?? "ADMIN";
   const roleLabel =
     user?.role === "ADMIN"
-      ? `${baseRoleLabel} (${user.adminPermission === "READ_WRITE" ? "Read and Write" : "Read Only"})`
+      ? user.adminPermission === "READ_WRITE"
+        ? "Super Admin"
+        : "Admin"
       : baseRoleLabel;
   let pillClass = "cc-live-pill";
-  let pillText = "System Live • Encrypted";
+  let pillText = realtimeConnected ? "Live Sync • Encrypted" : "System Live • Encrypted";
   if (control?.votingSystemLocked) {
     pillClass = "cc-live-pill is-locked";
     pillText = "System Locked";

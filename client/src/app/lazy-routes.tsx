@@ -48,6 +48,12 @@ export const VerifyOtpPage = lazy(() =>
 export const ResetPasswordPage = lazy(() =>
   import("../pages/auth-recovery-pages").then((m) => ({ default: m.ResetPasswordPage })),
 );
+export const TeacherLoginPage = lazy(() =>
+  import("../pages/teacher-login-page").then((m) => ({ default: m.TeacherLoginPage })),
+);
+export const VotingHistoryPage = lazy(() =>
+  import("../pages/voting-history-page").then((m) => ({ default: m.VotingHistoryPage })),
+);
 
 export function RouteLoader({ children }: { children: ReactNode }) {
   return (

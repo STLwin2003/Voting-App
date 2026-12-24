@@ -11,6 +11,7 @@ import {
   TablePagination,
 } from "../components/admin/AdminControls";
 import { paginateRows, TABLE_PAGE_SIZE } from "../components/admin/pagination";
+import { EventManagementSection } from "../components/admin/EventManagementSection";
 import {
   IconBallot,
   IconCheck,
@@ -22,14 +23,15 @@ import {
   IconZoomIn,
 } from "../components/icons/StitchIcons";
 import { canAdminWrite, getAccessToken, getAuthenticatedUser } from "../services/auth";
-import { getDashboard } from "../services/dashboard";
+import { useSessionAutoComplete } from "../hooks/use-session-auto-complete";
 import {
-  unifiedElectionApi,
-  type ElectionControlStatus,
-  type UnifiedSession,
-} from "../services/unified-election";
+  useGetControlQuery,
+  useGetDashboardQuery,
+  useGetSessionsQuery,
+  useTransitionSessionMutation,
+} from "../store/api";
+import { MotionKpiCard } from "../components/motion/MotionPrimitives";
 import type {
-  DashboardData,
   DashboardSession,
   DashboardType,
 } from "../types/dashboard";
@@ -78,69 +80,46 @@ function resultPath(_type: DashboardType) {
 }
 
 function DashboardContent({ canWrite }: { canWrite: boolean }) {
-  const [data, setData] = useState<DashboardData>();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [revision, setRevision] = useState(0);
   const [details, setDetails] = useState(false);
   const [blurResults, setBlurResults] = useState(false);
   const [leaderboardPage, setLeaderboardPage] = useState(1);
-  const [updatedAt, setUpdatedAt] = useState<Date>(new Date());
-
-  // Unified quick session controls (MongoDB ElectionControl)
-  const [unifiedSessions, setUnifiedSessions] = useState<UnifiedSession[]>([]);
-  const [control, setControl] = useState<ElectionControlStatus | null>(null);
   const [toggleError, setToggleError] = useState("");
   const [toggleBusy, setToggleBusy] = useState<string>("");
 
-  useEffect(() => {
-    let current = true;
-    void getDashboard({})
-      .then((result) => {
-        if (current) {
-          setData(result);
-          setError("");
-          setUpdatedAt(new Date());
-        }
-      })
-      .catch((cause: unknown) => {
-        if (current) {
-          setError(cause instanceof Error ? cause.message : "Could not load the dashboard");
-        }
-      })
-      .finally(() => {
-        if (current) setLoading(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [revision]);
+  const {
+    data,
+    isLoading: loading,
+    isFetching,
+    error: dashboardError,
+    fulfilledTimeStamp,
+    refetch: refetchDashboard,
+  } = useGetDashboardQuery();
+  const { data: control, refetch: refetchControl } = useGetControlQuery();
+  const { data: unifiedSessions = [], refetch: refetchSessions } = useGetSessionsQuery();
+  const [transitionSession] = useTransitionSessionMutation();
 
-  useEffect(() => {
-    let active = true;
-    void Promise.all([unifiedElectionApi.control(), unifiedElectionApi.sessions()])
-      .then(([ctrl, sess]) => {
-        if (active) {
-          setControl(ctrl);
-          setUnifiedSessions(sess);
-        }
-      })
-      .catch(() => {
-        // Keep dashboard visible even if unified control call fails
-      });
-    return () => {
-      active = false;
-    };
-  }, [revision]);
+  const error =
+    dashboardError && "message" in dashboardError && typeof dashboardError.message === "string"
+      ? dashboardError.message
+      : dashboardError
+        ? "Could not load the dashboard"
+        : "";
+  const updatedAt = fulfilledTimeStamp ? new Date(fulfilledTimeStamp) : new Date();
+
+  useSessionAutoComplete(unifiedSessions, canWrite, () => {
+    void refetchDashboard();
+    void refetchControl();
+    void refetchSessions();
+  });
 
   function refresh() {
-    setLoading(true);
-    setError("");
     setToggleError("");
-    setRevision((value) => value + 1);
+    void refetchDashboard();
+    void refetchControl();
+    void refetchSessions();
   }
 
-  async function toggleUnified(session: UnifiedSession) {
+  async function toggleUnified(session: { id: string; name: string; status: string }) {
     if (toggleBusy) return;
     setToggleBusy(session.id);
     setToggleError("");
@@ -150,17 +129,22 @@ function DashboardContent({ canWrite }: { canWrite: boolean }) {
           ? "pause"
           : session.status === "PAUSED"
             ? "resume"
-            : session.status === "READY"
+            : session.status === "READY" || session.status === "DRAFT"
               ? "start"
               : null;
       if (!action) {
         setToggleError(`Session "${session.name}" is ${session.status} and cannot be toggled directly.`);
         return;
       }
-      await unifiedElectionApi.transition(session.id, action);
-      setRevision((n) => n + 1);
+      await transitionSession({ sessionId: session.id, action }).unwrap();
     } catch (cause) {
-      setToggleError(cause instanceof Error ? cause.message : "Could not change session state");
+      const msg =
+        cause && typeof cause === "object" && "message" in cause && typeof cause.message === "string"
+          ? cause.message
+          : cause instanceof Error
+            ? cause.message
+            : "Could not change session state";
+      setToggleError(msg);
     } finally {
       setToggleBusy("");
     }
@@ -184,8 +168,8 @@ function DashboardContent({ canWrite }: { canWrite: boolean }) {
           <span style={{ fontSize: 13, fontWeight: 600, color: "#5f6e84", fontVariantNumeric: "tabular-nums" }}>
             Updated: {updatedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
           </span>
-          <button className="cc-secondary" type="button" onClick={refresh} disabled={loading}>
-            Refresh
+          <button className="cc-secondary" type="button" onClick={refresh} disabled={loading || isFetching}>
+            {isFetching ? "Refreshing…" : "Refresh"}
           </button>
         </div>
       </div>
@@ -202,9 +186,10 @@ function DashboardContent({ canWrite }: { canWrite: boolean }) {
       ) : (
         data && (
           <>
+            <EventManagementSection canWrite={canWrite} onEventsChanged={refresh} />
             {/* 4 KPI Cards */}
             <section aria-label="Key metrics" className="cc-dashboard-stats">
-              <article className="cc-content-card cc-dashboard-stat">
+              <MotionKpiCard index={0} className="cc-content-card cc-dashboard-stat">
                 <div className="st-kpi-head">
                   <h2>Total Registered Voters</h2>
                   <span className="st-kpi-icon is-slate" aria-hidden="true">
@@ -215,9 +200,9 @@ function DashboardContent({ canWrite }: { canWrite: boolean }) {
                   <strong className="st-kpi-num">{data.summary.registeredStudents.toLocaleString()}</strong>
                   <p>Active student &amp; staff voter accounts</p>
                 </div>
-              </article>
+              </MotionKpiCard>
 
-              <article className="cc-content-card cc-dashboard-stat">
+              <MotionKpiCard index={1} className="cc-content-card cc-dashboard-stat">
                 <div className="st-kpi-head">
                   <h2>Total Votes Cast</h2>
                   <span className="st-kpi-icon is-gold" aria-hidden="true">
@@ -234,9 +219,9 @@ function DashboardContent({ canWrite }: { canWrite: boolean }) {
                       : "No session selected"}
                   </p>
                 </div>
-              </article>
+              </MotionKpiCard>
 
-              <article className="cc-content-card cc-dashboard-stat">
+              <MotionKpiCard index={2} className="cc-content-card cc-dashboard-stat">
                 <div className="st-kpi-head">
                   <h2>Active Voting Session</h2>
                   <span className="st-kpi-icon is-green" aria-hidden="true">
@@ -253,9 +238,9 @@ function DashboardContent({ canWrite }: { canWrite: boolean }) {
                     )}
                   </p>
                 </div>
-              </article>
+              </MotionKpiCard>
 
-              <article className="cc-content-card cc-dashboard-stat">
+              <MotionKpiCard index={3} className="cc-content-card cc-dashboard-stat">
                 <div className="st-kpi-head">
                   <h2>Voter Turnout (%)</h2>
                   <span className="st-kpi-icon is-gold" aria-hidden="true">
@@ -275,7 +260,7 @@ function DashboardContent({ canWrite }: { canWrite: boolean }) {
                     </>
                   )}
                 </div>
-              </article>
+              </MotionKpiCard>
             </section>
 
             {/* 12-Col Main Split: Left 8 Cols + Right 4 Cols */}
@@ -407,7 +392,7 @@ function DashboardContent({ canWrite }: { canWrite: boolean }) {
                       const blockedByOther = Boolean(
                         control?.votingSystemLocked || (control?.activeMode && control.activeMode !== mode),
                       );
-                      const canToggle = Boolean(sess && ["READY", "RUNNING", "PAUSED"].includes(sess.status));
+                      const canToggle = Boolean(sess && ["DRAFT", "READY", "RUNNING", "PAUSED"].includes(sess.status));
                       return (
                         <div className="st-control-card" key={mode}>
                           <div>
@@ -415,13 +400,17 @@ function DashboardContent({ canWrite }: { canWrite: boolean }) {
                             <small className={isOpen ? "is-open" : isPaused ? "is-paused" : undefined}>
                               {sess
                                 ? isOpen
-                                  ? "Open • Accepting ballots"
+                                  ? "Live • Accepting ballots"
                                   : isPaused
                                     ? "Paused • Mode reserved"
                                     : blockedByOther
                                       ? `Blocked by ${control?.activeMode ?? "system lock"}`
-                                      : `${formatState(sess.status)}`
-                                : "No unified session created"}
+                                      : sess.status === "DRAFT" || sess.status === "READY"
+                                        ? "Ready to start"
+                                        : sess.status === "COMPLETED"
+                                          ? "Ended"
+                                          : `${formatState(sess.status)}`
+                                : "No event created yet"}
                             </small>
                           </div>
                           <button

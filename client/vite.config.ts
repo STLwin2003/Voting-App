@@ -14,4 +14,18 @@ export default defineConfig({
     babel({ presets: [reactCompilerPreset()] }),
     tailwindcss(),
   ],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "react-vendor", test: /[\\/]node_modules[\\/](react|react-dom|react-router)[\\/]/ },
+            { name: "motion-vendor", test: /[\\/]node_modules[\\/]framer-motion[\\/]/ },
+            { name: "state-vendor", test: /[\\/]node_modules[\\/](@reduxjs|react-redux|immer|reselect|redux)[\\/]/ },
+            { name: "realtime-vendor", test: /[\\/]node_modules[\\/](socket\.io-client|engine\.io-client)[\\/]/ },
+          ],
+        },
+      },
+    },
+  },
 });

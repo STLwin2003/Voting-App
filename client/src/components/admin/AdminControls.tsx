@@ -1,4 +1,7 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { motion } from "framer-motion";
+import { smoothEase } from "../motion/motion-constants";
 import { TABLE_PAGE_SIZE } from "./pagination";
 
 export function StatusBadge(props: { active: boolean } | { status: "DRAFT" | "ACTIVE" | "PENDING" | "COMPLETED" | "ARCHIVED" | "READY" | "RUNNING" | "PAUSED" | "CANCELLED" | "SUSPENDED" }) {
@@ -73,30 +76,57 @@ export function ErrorState({ children }: { children: ReactNode }) {
   return <p className="cc-error" role="alert">{children}</p>;
 }
 
-function Modal({ title, onClose, drawer, children }: {
-  title: string; onClose: () => void; drawer?: boolean; children: ReactNode;
+function Modal({ title, onClose, drawer, className, children }: {
+  title: string; onClose: () => void; drawer?: boolean; className?: string; children: ReactNode;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
   const titleId = drawer ? "cc-drawer-title" : "cc-confirm-title";
   useEffect(() => {
-    const dialog = ref.current;
-    dialog?.showModal();
-    return () => { dialog?.close(); };
-  }, []);
-  return <dialog ref={ref} className={drawer ? "cc-drawer" : "cc-confirm"} aria-labelledby={titleId}
-    onCancel={(event) => { event.preventDefault(); onClose(); }}
-    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <div className="cc-dialog-content">
-      <div className="cc-dialog-heading"><h2 id={titleId}>{title}</h2>
-        <button className="cc-icon-button" type="button" aria-label="Close" onClick={onClose}>×</button>
-      </div>
-      {children}
-    </div>
-  </dialog>;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [onClose]);
+
+  return createPortal(
+    <motion.div
+      className={`cc-motion-backdrop${drawer ? " is-drawer" : ""}`}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.16, ease: "easeOut" }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <motion.div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className={`${drawer ? "cc-drawer cc-motion-drawer" : "cc-confirm cc-motion-confirm"}${className ? ` ${className}` : ""}`}
+        initial={drawer ? { x: "100%", opacity: 0.9 } : { scale: 0.96, opacity: 0, y: 8 }}
+        animate={drawer ? { x: 0, opacity: 1 } : { scale: 1, opacity: 1, y: 0 }}
+        transition={{ duration: 0.22, ease: smoothEase }}
+      >
+        <div className="cc-dialog-content">
+          <div className="cc-dialog-heading">
+            <h2 id={titleId}>{title}</h2>
+            <button className="cc-icon-button" type="button" aria-label="Close" onClick={onClose}>×</button>
+          </div>
+          {children}
+        </div>
+      </motion.div>
+    </motion.div>,
+    document.body,
+  );
 }
 
-export function FormDrawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  return <Modal title={title} onClose={onClose} drawer>{children}</Modal>;
+export function FormDrawer({ title, onClose, className, children }: { title: string; onClose: () => void; className?: string; children: ReactNode }) {
+  return <Modal title={title} onClose={onClose} drawer className={className}>{children}</Modal>;
 }
 
 export function ConfirmDialog({ title, children, onCancel, onConfirm }: {

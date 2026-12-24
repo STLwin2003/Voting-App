@@ -1,5 +1,5 @@
 import { config } from "../lib/config";
-import { getAccessToken } from "./auth";
+import { authorizedFetch, getAccessToken } from "./auth";
 import type {
   MajorBadgeStyle,
   MajorCandidateInput,
@@ -42,13 +42,10 @@ function isMajor(value: unknown): value is ManagedMajor {
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<unknown> {
-  const token = getAccessToken();
-  if (!token) throw new Error("Sign in with an administrator account to continue");
-  const response = await fetch(`${config.apiBaseUrl}${path}`, {
+  if (!getAccessToken()) throw new Error("Sign in with an administrator account to continue");
+  const response = await authorizedFetch(`${config.apiBaseUrl}${path}`, {
     ...init,
-    credentials: "include",
     headers: {
-      Authorization: `Bearer ${token}`,
       ...(init.body ? { "Content-Type": "application/json" } : {}),
       ...init.headers,
     },

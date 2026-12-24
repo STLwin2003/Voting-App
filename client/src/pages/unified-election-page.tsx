@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Navigate } from "react-router";
+import { Link, Navigate } from "react-router";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import {
   ConfirmDialog,
@@ -8,14 +8,12 @@ import {
   ErrorState,
   FormDrawer,
   LoadingState,
-  StatusBadge,
   TablePagination,
 } from "../components/admin/AdminControls";
 import { paginateRows, TABLE_PAGE_SIZE } from "../components/admin/pagination";
 import {
   IconAdd,
   IconBarChart,
-  IconCategory,
   IconCheck,
   IconDelete,
   IconEdit,
@@ -25,19 +23,21 @@ import {
   IconReset,
   IconUpload,
 } from "../components/icons/StitchIcons";
+import { MotionKpiCard } from "../components/motion/MotionPrimitives";
+import { useSessionAutoComplete } from "../hooks/use-session-auto-complete";
 import { canAdminWrite, getAccessToken, getAuthenticatedUser } from "../services/auth";
+import { listManagedMajors } from "../services/majors";
 import {
-  createMajor,
-  deleteMajor,
-  listManagedMajors,
-  setMajorActive,
-  updateMajor,
-} from "../services/majors";
+  baseApi,
+  useGetControlQuery,
+  useGetEventsQuery,
+  useGetSessionsQuery,
+} from "../store/api";
+import { useAppDispatch } from "../store/store";
 import {
   unifiedElectionApi,
-  type ElectionControlStatus,
   type ElectionMode,
-  type MajorCsvStat,
+  type EventPrimarySession,
   type MajorEventCsvPreview,
   type UnifiedCandidate,
   type UnifiedEvent,
@@ -45,10 +45,9 @@ import {
   type UnifiedSession,
   type WholeMajorEntry,
 } from "../services/unified-election";
-import type { MajorBadgeStyle, ManagedMajor } from "../types/major-management";
+import type { ManagedMajor } from "../types/major-management";
+import "./admin-dashboard-page.css";
 import "./events-majors-redesign.css";
-
-const MIN_PER_GENDER = 15;
 
 interface WholeMajorRowState {
   key: string;
@@ -74,25 +73,49 @@ function normalizeBibInput(raw: string): string {
   return raw.replace(/^#/, "").trim();
 }
 
-function deriveEventStatusDisplay(
+function formatDuration(seconds: number): string {
+  const totalMins = Math.max(1, Math.round(seconds / 60));
+  const h = Math.floor(totalMins / 60);
+  const m = totalMins % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${String(m).padStart(2, "0")}m`;
+}
+
+function formatCountdownMs(ms: number): string {
+  const secs = Math.max(0, Math.ceil(ms / 1000));
+  const h = String(Math.floor(secs / 3600)).padStart(2, "0");
+  const m = String(Math.floor((secs % 3600) / 60)).padStart(2, "0");
+  const s = String(secs % 60).padStart(2, "0");
+  return `${h}:${m}:${s}`;
+}
+
+function friendlySessionStatus(status: string): { label: string; className: string } {
+  if (status === "RUNNING") return { label: "Live", className: "is-running" };
+  if (status === "PAUSED") return { label: "Paused", className: "is-paused" };
+  if (status === "COMPLETED") return { label: "Ended", className: "is-active" };
+  if (status === "CANCELLED") return { label: "Cancelled", className: "is-archived" };
+  return { label: "Ready", className: "is-provisional" };
+}
+
+function deriveEventDisplay(
   ev: UnifiedEvent,
-  evSessions: UnifiedSession[],
-): { label: string; className: string } {
-  if (evSessions.some((s) => s.status === "RUNNING")) {
-    return { label: "Open", className: "is-running" };
+  session: EventPrimarySession | null,
+): { label: string; className: string; kind: "READY" | "LIVE" | "PAUSED" | "ENDED" } {
+  if (session?.status === "RUNNING") {
+    return { label: "Live", className: "is-running", kind: "LIVE" };
   }
-  if (evSessions.some((s) => s.status === "PAUSED")) {
-    return { label: "Paused", className: "is-paused" };
+  if (session?.status === "PAUSED") {
+    return { label: "Paused", className: "is-paused", kind: "PAUSED" };
   }
-  const nonCancelled = evSessions.filter((s) => s.status !== "CANCELLED");
   if (
     ev.status === "COMPLETED" ||
     ev.status === "ARCHIVED" ||
-    (nonCancelled.length > 0 && nonCancelled.every((s) => s.status === "COMPLETED"))
+    session?.status === "COMPLETED"
   ) {
-    return { label: "Closed", className: "is-archived" };
+    return { label: "Ended", className: "is-archived", kind: "ENDED" };
   }
-  return { label: "Upcoming", className: "is-provisional" };
+  return { label: "Ready", className: "is-provisional", kind: "READY" };
 }
 
 export function UnifiedElectionPage() {
@@ -114,22 +137,40 @@ function UnifiedElectionContent({
   canWrite: boolean;
   isSuperAdmin: boolean;
 }) {
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [editorTab, setEditorTab] = useState<"event" | "major">("event");
-  const [control, setControl] = useState<ElectionControlStatus>();
-  const [events, setEvents] = useState<UnifiedEvent[]>([]);
-  const [sessions, setSessions] = useState<UnifiedSession[]>([]);
+  const dispatch = useAppDispatch();
+  const { data: control } = useGetControlQuery();
+  const {
+    data: events = [],
+    isLoading: eventsLoading,
+    error: eventsQueryError,
+  } = useGetEventsQuery();
+  const { data: sessions = [], isLoading: sessionsLoading } = useGetSessionsQuery();
   const [majors, setMajors] = useState<ManagedMajor[]>([]);
   const [eventsPage, setEventsPage] = useState(1);
-  const [sessionsPage, setSessionsPage] = useState(1);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyPage, setHistoryPage] = useState(1);
   const [scopePages, setScopePages] = useState<Record<string, number>>({});
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [editorError, setEditorError] = useState("");
   const [notice, setNotice] = useState("");
-  const [reload, setReload] = useState(0);
+  const [now, setNow] = useState(Date.now);
 
-  // Event Editor state
+  const loading = eventsLoading || sessionsLoading;
+  const displayError =
+    error ||
+    (eventsQueryError && "message" in eventsQueryError && typeof eventsQueryError.message === "string"
+      ? eventsQueryError.message
+      : eventsQueryError
+        ? "Could not load voting events"
+        : "");
+
+  function invalidateElectionData() {
+    dispatch(
+      baseApi.util.invalidateTags(["Control", "Events", "Sessions", "Dashboard", "VoterSessions"]),
+    );
+  }
+
+  // Event drawer state
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedEventId, setSelectedEventId] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -137,35 +178,19 @@ function UnifiedElectionContent({
   const [hours, setHours] = useState("02");
   const [minutes, setMinutes] = useState("00");
   const [savingEvent, setSavingEvent] = useState(false);
+  const [editorError, setEditorError] = useState("");
 
-  // Per-major single CSV state (BY_MAJOR)
-  const [targetMajorId, setTargetMajorId] = useState("");
-  const [stagedCsvByMajor, setStagedCsvByMajor] = useState<Record<string, MajorEventCsvPreview>>({});
+  // CSV state (BY_MAJOR)
+  const [stagedCsvBatches, setStagedCsvBatches] = useState<MajorEventCsvPreview[]>([]);
   const [csvBusy, setCsvBusy] = useState(false);
   const [csvInputKey, setCsvInputKey] = useState(0);
 
-  // Per-major King/Queen text boxes (WHOLE)
+  // Whole King/Queen entries (WHOLE)
   const [wholeRows, setWholeRows] = useState<WholeMajorRowState[]>([makeWholeRow()]);
   const [wholeRowsLoading, setWholeRowsLoading] = useState(false);
 
-  // Major Editor state
-  const [editingMajorId, setEditingMajorId] = useState("");
-  const [majorName, setMajorName] = useState("");
-  const [majorCode, setMajorCode] = useState("");
-  const [majorBadgeStyle, setMajorBadgeStyle] = useState<MajorBadgeStyle>("gold");
-  const [majorKingName, setMajorKingName] = useState("");
-  const [majorKingBib, setMajorKingBib] = useState("");
-  const [majorQueenName, setMajorQueenName] = useState("");
-  const [majorQueenBib, setMajorQueenBib] = useState("");
-  const [savingMajor, setSavingMajor] = useState(false);
-  const [majorStatusBusyId, setMajorStatusBusyId] = useState("");
-
-  // Sessions / Roster / Results / Dialogs
-  const [newSessionEventId, setNewSessionEventId] = useState("");
-  const [newSessionName, setNewSessionName] = useState("");
-  const [sessionFormError, setSessionFormError] = useState("");
-  const [creatingSession, setCreatingSession] = useState(false);
-  const [sessionBusyId, setSessionBusyId] = useState("");
+  // Action busy & modals
+  const [busyId, setBusyId] = useState("");
   const [rosterEvent, setRosterEvent] = useState<UnifiedEvent | null>(null);
   const [rosterCandidates, setRosterCandidates] = useState<UnifiedCandidate[]>([]);
   const [rosterLoading, setRosterLoading] = useState(false);
@@ -182,63 +207,97 @@ function UnifiedElectionContent({
   const [overrideReason, setOverrideReason] = useState("");
   const [overriding, setOverriding] = useState(false);
 
+  const [endEventTarget, setEndEventTarget] = useState<{
+    ev: UnifiedEvent;
+    sessionId: string;
+  } | null>(null);
+  const [resetTarget, setResetTarget] = useState<{
+    ev: UnifiedEvent;
+    sessionId: string;
+  } | null>(null);
   const [deleteEventTarget, setDeleteEventTarget] = useState<UnifiedEvent | null>(null);
-  const [cancelSessionTarget, setCancelSessionTarget] = useState<UnifiedSession | null>(null);
-  const [resetTarget, setResetTarget] = useState<UnifiedSession | null>(null);
-  const [resetName, setResetName] = useState("");
-  const [deactivateMajorTarget, setDeactivateMajorTarget] = useState<ManagedMajor | null>(null);
-  const [deleteMajorTarget, setDeleteMajorTarget] = useState<ManagedMajor | null>(null);
+  const [deleteSessionTarget, setDeleteSessionTarget] = useState<UnifiedSession | null>(null);
 
   const titleInputRef = useRef<HTMLInputElement>(null);
   const savingEventRef = useRef(false);
-  const savingMajorRef = useRef(false);
-  const creatingSessionRef = useRef(false);
-  const sessionBusyRef = useRef(false);
-  const majorBusyRef = useRef(false);
+  const actionBusyRef = useRef(false);
   const overridingRef = useRef(false);
+
+  const hasRunningSession = useMemo(
+    () => sessions.some((s) => s.status === "RUNNING"),
+    [sessions],
+  );
+
+  useEffect(() => {
+    if (!hasRunningSession) return;
+    const interval = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [hasRunningSession]);
+
+  useSessionAutoComplete(sessions, canWrite, (completedSession) => {
+    setNotice(`Voting for "${completedSession.eventName}" has ended automatically.`);
+    invalidateElectionData();
+  });
 
   useEffect(() => {
     let active = true;
-    void Promise.all([
-      unifiedElectionApi.control(),
-      unifiedElectionApi.events(),
-      unifiedElectionApi.sessions(),
-      listManagedMajors({ page: 1, pageSize: 100, search: "", status: "all" }),
-    ])
-      .then(([ctrl, evs, sess, majorRes]) => {
-        if (!active) return;
-        setControl(ctrl);
-        setEvents(evs);
-        setSessions(sess);
-        setMajors(majorRes.majors);
-        const firstActiveMajor = majorRes.majors.find((m) => m.isActive);
-        setTargetMajorId((prev) =>
-          prev && majorRes.majors.some((m) => m.id === prev && m.isActive)
-            ? prev
-            : firstActiveMajor?.id ?? "",
-        );
-        setError("");
+    void listManagedMajors({ page: 1, pageSize: 100, search: "", status: "all" })
+      .then((majorRes) => {
+        if (active) setMajors(majorRes.majors);
       })
-      .catch((cause: unknown) => {
-        if (active) {
-          setError(cause instanceof Error ? cause.message : "Could not load events and majors");
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+      .catch(() => {
+        // Non-blocking for major dropdown options
       });
     return () => {
       active = false;
     };
-  }, [reload]);
+  }, []);
 
   const activeMajors = useMemo(() => majors.filter((m) => m.isActive), [majors]);
+
+  const primaryByEventId = useMemo(() => {
+    const map = new Map<string, EventPrimarySession>();
+    for (const ev of events) {
+      if (ev.primarySession) {
+        map.set(ev.id, ev.primarySession);
+        continue;
+      }
+      const evSessions = sessions.filter((s) => s.eventId === ev.id);
+      const picked =
+        evSessions.find((s) => s.status === "RUNNING") ??
+        evSessions.find((s) => s.status === "PAUSED") ??
+        evSessions.find((s) => s.status === "READY") ??
+        evSessions.find((s) => s.status === "DRAFT") ??
+        evSessions.find((s) => s.status !== "CANCELLED") ??
+        evSessions[0];
+      if (picked) {
+        map.set(ev.id, {
+          id: picked.id,
+          name: picked.name,
+          status: picked.status,
+          durationSeconds: picked.durationSeconds,
+          deadlineAt: picked.deadlineAt,
+          remainingMs: picked.remainingMs,
+          startedAt: picked.startedAt,
+          completedAt: picked.completedAt,
+          votesCast: picked.votesCast ?? 0,
+        });
+      }
+    }
+    return map;
+  }, [events, sessions]);
+
+  const historySessions = useMemo(() => {
+    const primaryIds = new Set([...primaryByEventId.values()].map((s) => s.id));
+    return sessions.filter((s) => !primaryIds.has(s.id) || s.status === "CANCELLED");
+  }, [sessions, primaryByEventId]);
 
   const selectedEvent = useMemo(
     () => events.find((e) => e.id === selectedEventId) ?? null,
     [events, selectedEventId],
   );
 
+  const selectedPrimary = selectedEvent ? primaryByEventId.get(selectedEvent.id) ?? null : null;
   const selectedEventSessions = useMemo(
     () => (selectedEventId ? sessions.filter((s) => s.eventId === selectedEventId) : []),
     [sessions, selectedEventId],
@@ -253,30 +312,33 @@ function UnifiedElectionContent({
     selectedEvent &&
       (selectedEvent.status !== "DRAFT" ||
         selectedEventSessions.some((s) =>
-          ["READY", "RUNNING", "PAUSED", "COMPLETED"].includes(s.status),
+          ["RUNNING", "PAUSED", "COMPLETED"].includes(s.status),
         )),
   );
 
-  // Reference BY_MAJOR event whose CSV counts are shown on the Major Categories cards
-  const referenceMajorEvent = useMemo(() => {
-    if (selectedEvent?.electionMode === "BY_MAJOR") return selectedEvent;
-    return events.find((e) => e.electionMode === "BY_MAJOR") ?? null;
-  }, [selectedEvent, events]);
-
-  const savedStatsByMajorId = useMemo(() => {
-    const map = new Map<string, MajorCsvStat>();
-    const list =
-      selectedEvent?.electionMode === "BY_MAJOR"
-        ? selectedEvent.majorCsvStats ?? []
-        : referenceMajorEvent?.majorCsvStats ?? [];
-    for (const stat of list) {
-      map.set(stat.majorId, stat);
+  const stagedByMajorId = useMemo(() => {
+    const map = new Map<
+      string,
+      { majorId: string; majorCode: string; boyCount: number; girlCount: number }
+    >();
+    for (const batch of stagedCsvBatches) {
+      for (const s of batch.majorStats) {
+        map.set(s.majorId, {
+          majorId: s.majorId,
+          majorCode: s.majorCode,
+          boyCount: s.boyCount,
+          girlCount: s.girlCount,
+        });
+      }
     }
     return map;
-  }, [selectedEvent, referenceMajorEvent]);
+  }, [stagedCsvBatches]);
 
   const currentMajorCsvMap = useMemo(() => {
-    const map = new Map<string, { majorId: string; majorCode: string; boyCount: number; girlCount: number; filename: string | null; meetsMinimum: boolean; staged: boolean }>();
+    const map = new Map<
+      string,
+      { majorId: string; majorCode: string; boyCount: number; girlCount: number; staged: boolean }
+    >();
     if (selectedEvent?.electionMode === "BY_MAJOR") {
       for (const s of selectedEvent.majorCsvStats ?? []) {
         map.set(s.majorId, {
@@ -284,84 +346,79 @@ function UnifiedElectionContent({
           majorCode: s.majorCode,
           boyCount: s.boyCount,
           girlCount: s.girlCount,
-          filename: s.filename,
-          meetsMinimum: s.meetsMinimum,
           staged: false,
         });
       }
     }
-    for (const preview of Object.values(stagedCsvByMajor)) {
-      map.set(preview.majorId, {
-        majorId: preview.majorId,
-        majorCode: preview.majorCode,
-        boyCount: preview.boyCount,
-        girlCount: preview.girlCount,
-        filename: preview.filename,
-        meetsMinimum: preview.meetsMinimum,
+    for (const s of stagedByMajorId.values()) {
+      map.set(s.majorId, {
+        majorId: s.majorId,
+        majorCode: s.majorCode,
+        boyCount: s.boyCount,
+        girlCount: s.girlCount,
         staged: true,
       });
     }
     return map;
-  }, [selectedEvent, stagedCsvByMajor]);
+  }, [selectedEvent, stagedByMajorId]);
 
-  function resetEventEditor() {
+  const kpiCounts = useMemo(() => {
+    let live = 0;
+    let ready = 0;
+    let ended = 0;
+    for (const ev of events) {
+      const info = deriveEventDisplay(ev, primaryByEventId.get(ev.id) ?? null);
+      if (info.kind === "LIVE" || info.kind === "PAUSED") live += 1;
+      else if (info.kind === "ENDED") ended += 1;
+      else ready += 1;
+    }
+    return { total: events.length, live, ready, ended };
+  }, [events, primaryByEventId]);
+
+  function resetEventForm() {
     setSelectedEventId("");
     setTitle("");
     setDescription("");
     setMode("BY_MAJOR");
     setHours("02");
     setMinutes("00");
-    setStagedCsvByMajor({});
+    setStagedCsvBatches([]);
     setCsvInputKey((k) => k + 1);
     setWholeRows([makeWholeRow(activeMajors[0]?.id ?? "")]);
     setEditorError("");
   }
 
-  function resetMajorEditor() {
-    setEditingMajorId("");
-    setMajorName("");
-    setMajorCode("");
-    setMajorBadgeStyle("gold");
-    setMajorKingName("");
-    setMajorKingBib("");
-    setMajorQueenName("");
-    setMajorQueenBib("");
-    setEditorError("");
-  }
-
-  function closeEditorDrawer() {
-    if (savingEventRef.current || savingMajorRef.current) return;
+  function closeDrawer() {
+    if (savingEventRef.current) return;
     setDrawerOpen(false);
     setEditorError("");
   }
 
-  function startCreateNewEvent() {
-    resetEventEditor();
-    setEditorTab("event");
+  function openCreateDrawer() {
+    resetEventForm();
     setNotice("");
     setDrawerOpen(true);
     window.requestAnimationFrame(() => titleInputRef.current?.focus());
   }
 
-  function loadEventIntoEditor(ev: UnifiedEvent) {
+  function openEditDrawer(ev: UnifiedEvent) {
+    const primary = primaryByEventId.get(ev.id);
     setSelectedEventId(ev.id);
     setTitle(ev.name);
     setDescription(ev.description ?? "");
     setMode(ev.electionMode);
-    const totalMins = Math.max(1, Math.round(ev.defaultDurationSeconds / 60));
+    const totalMins = Math.max(
+      1,
+      Math.round((primary?.durationSeconds ?? ev.defaultDurationSeconds) / 60),
+    );
     setHours(String(Math.floor(totalMins / 60)).padStart(2, "0"));
     setMinutes(String(totalMins % 60).padStart(2, "0"));
-    setStagedCsvByMajor({});
+    setStagedCsvBatches([]);
     setCsvInputKey((k) => k + 1);
     setEditorError("");
-    setEditorTab("event");
     setDrawerOpen(true);
 
     if (ev.electionMode === "BY_MAJOR") {
-      const firstStat = ev.majorCsvStats?.[0];
-      if (firstStat && activeMajors.some((m) => m.id === firstStat.majorId)) {
-        setTargetMajorId(firstStat.majorId);
-      }
       setWholeRows([makeWholeRow(activeMajors[0]?.id ?? "")]);
     } else {
       setWholeRowsLoading(true);
@@ -380,7 +437,9 @@ function UnifiedElectionContent({
             }
             grouped.set(c.majorId, row);
           }
-          setWholeRows(grouped.size > 0 ? [...grouped.values()] : [makeWholeRow(activeMajors[0]?.id ?? "")]);
+          setWholeRows(
+            grouped.size > 0 ? [...grouped.values()] : [makeWholeRow(activeMajors[0]?.id ?? "")],
+          );
         })
         .catch(() => {
           setWholeRows([makeWholeRow(activeMajors[0]?.id ?? "")]);
@@ -391,44 +450,25 @@ function UnifiedElectionContent({
     }
   }
 
-  function loadMajorIntoEditor(major: ManagedMajor) {
-    setEditingMajorId(major.id);
-    setMajorName(major.name);
-    setMajorCode(major.code);
-    setMajorBadgeStyle(major.badgeStyle ?? "gold");
-    setMajorKingName(major.kingCandidate?.name ?? "");
-    setMajorKingBib(major.kingCandidate ? `#${major.kingCandidate.bibNumber.replace(/^#/, "")}` : "");
-    setMajorQueenName(major.queenCandidate?.name ?? "");
-    setMajorQueenBib(major.queenCandidate ? `#${major.queenCandidate.bibNumber.replace(/^#/, "")}` : "");
-    setEditorError("");
-    setEditorTab("major");
-    setDrawerOpen(true);
-  }
-
   async function handleCsvFileSelected(file: File | undefined) {
     if (!file) return;
-    if (!targetMajorId) {
-      setEditorError("Select a Target Major Category before uploading a CSV file.");
-      return;
-    }
     setCsvBusy(true);
     setEditorError("");
     setNotice("");
     try {
-      const preview = await unifiedElectionApi.previewMajorEventCsv(file, targetMajorId);
-      setStagedCsvByMajor((prev) => ({
-        ...prev,
-        [targetMajorId]: preview,
-      }));
-      if (!preview.meetsMinimum) {
-        setEditorError(
-          `${preview.majorCode} CSV has ${preview.boyCount} Boys and ${preview.girlCount} Girls. At least ${MIN_PER_GENDER} Boys and ${MIN_PER_GENDER} Girls are required per major.`,
-        );
-      } else {
-        setNotice(
-          `Validated ${preview.filename} for ${preview.majorCode}: ${preview.boyCount} Boys, ${preview.girlCount} Girls.`,
-        );
+      const preview = await unifiedElectionApi.previewMajorEventCsv(file);
+      if (preview.validRows === 0) {
+        const firstErr = preview.rows.find((r) => r.errors.length > 0)?.errors[0];
+        setEditorError(firstErr ?? "CSV contains no valid candidate rows.");
+        return;
       }
+      setStagedCsvBatches((prev) => [...prev, preview]);
+      const majorSummary = preview.majorStats
+        .map((s) => `${s.majorCode} (${s.boyCount}B/${s.girlCount}G)`)
+        .join(", ");
+      setNotice(
+        `Loaded ${preview.filename}: ${preview.boyCount} Boys, ${preview.girlCount} Girls${majorSummary ? ` — ${majorSummary}` : ""}.`,
+      );
     } catch (cause) {
       setEditorError(cause instanceof Error ? cause.message : "Could not validate CSV file");
     } finally {
@@ -450,7 +490,7 @@ function UnifiedElectionContent({
     setWholeRows((prev) => prev.filter((r) => r.key !== key));
   }
 
-  function loadWholeFromMajorCategories() {
+  function loadWholeFromMajors() {
     const populated = activeMajors
       .filter((m) => m.kingCandidate && m.queenCandidate)
       .map((m) => ({
@@ -467,7 +507,9 @@ function UnifiedElectionContent({
     }
     setEditorError("");
     setWholeRows(populated);
-    setNotice(`Loaded ${populated.length} major${populated.length === 1 ? "" : "s"} from Major Categories.`);
+    setNotice(
+      `Loaded ${populated.length} major${populated.length === 1 ? "" : "s"} from Major Categories.`,
+    );
   }
 
   async function handleSaveEvent(event: FormEvent<HTMLFormElement>) {
@@ -476,7 +518,7 @@ function UnifiedElectionContent({
 
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
-      setEditorError("Event title is required.");
+      setEditorError("Event name is required.");
       return;
     }
     const hrs = Math.max(0, Number(hours) || 0);
@@ -487,29 +529,24 @@ function UnifiedElectionContent({
     let wholeMajorEntries: WholeMajorEntry[] | undefined;
 
     if (mode === "BY_MAJOR") {
-      const stagedList = Object.values(stagedCsvByMajor);
-      for (const preview of stagedList) {
-        if (!preview.meetsMinimum) {
-          setEditorError(
-            `${preview.majorCode} requires at least ${MIN_PER_GENDER} Boys and ${MIN_PER_GENDER} Girls (found ${preview.boyCount} Boys, ${preview.girlCount} Girls).`,
-          );
-          return;
-        }
-      }
-      if (!selectedEventId && stagedList.length === 0) {
-        setEditorError(
-          `Upload at least one target major CSV with at least ${MIN_PER_GENDER} Boys and ${MIN_PER_GENDER} Girls.`,
-        );
+      if (!selectedEventId && stagedCsvBatches.length === 0) {
+        setEditorError("Upload at least one CSV file containing valid candidates.");
         return;
       }
-      if (stagedList.length > 0) {
-        majorImportBatchIds = stagedList.map((p) => p.batchId);
+      if (stagedCsvBatches.length > 0 && !selectedEventRosterLocked) {
+        majorImportBatchIds = stagedCsvBatches.map((p) => p.batchId);
       }
-    } else {
+    } else if (!selectedEventRosterLocked) {
       const entries: WholeMajorEntry[] = [];
       for (let i = 0; i < wholeRows.length; i += 1) {
         const r = wholeRows[i]!;
-        if (!r.majorId || !r.kingName.trim() || !normalizeBibInput(r.kingBib) || !r.queenName.trim() || !normalizeBibInput(r.queenBib)) {
+        if (
+          !r.majorId ||
+          !r.kingName.trim() ||
+          !normalizeBibInput(r.kingBib) ||
+          !r.queenName.trim() ||
+          !normalizeBibInput(r.queenBib)
+        ) {
           setEditorError(`Complete Major, King, and Queen fields in row #${i + 1}.`);
           return;
         }
@@ -536,14 +573,14 @@ function UnifiedElectionContent({
         await unifiedElectionApi.updateEvent(selectedEventId, {
           name: trimmedTitle,
           description: description.trim() || null,
-          electionMode: mode,
+          ...(!selectedEventModeLocked ? { electionMode: mode } : {}),
           defaultDurationSeconds,
           ...(majorImportBatchIds ? { majorImportBatchIds } : {}),
           ...(wholeMajorEntries ? { wholeMajorEntries } : {}),
         });
-        setStagedCsvByMajor({});
+        setStagedCsvBatches([]);
         setDrawerOpen(false);
-        setNotice(`Updated event "${trimmedTitle}".`);
+        setNotice(`Saved changes to "${trimmedTitle}".`);
       } else {
         await unifiedElectionApi.createEvent({
           name: trimmedTitle,
@@ -553,11 +590,11 @@ function UnifiedElectionContent({
           ...(majorImportBatchIds ? { majorImportBatchIds } : {}),
           ...(wholeMajorEntries ? { wholeMajorEntries } : {}),
         });
-        resetEventEditor();
+        resetEventForm();
         setDrawerOpen(false);
-        setNotice(`Created event "${trimmedTitle}".`);
+        setNotice(`Created "${trimmedTitle}". Ready to start voting.`);
       }
-      setReload((n) => n + 1);
+      invalidateElectionData();
     } catch (cause) {
       setEditorError(cause instanceof Error ? cause.message : "Could not save voting event");
     } finally {
@@ -566,230 +603,118 @@ function UnifiedElectionContent({
     }
   }
 
-  async function handleSaveMajor(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!canWrite || savingMajorRef.current) return;
-
-    const trimmedName = majorName.trim();
-    const normalizedCode = majorCode.trim().toUpperCase();
-    const trimmedKingName = majorKingName.trim();
-    const normalizedKingBib = normalizeBibInput(majorKingBib);
-    const trimmedQueenName = majorQueenName.trim();
-    const normalizedQueenBib = normalizeBibInput(majorQueenBib);
-
-    if ((trimmedKingName || majorKingBib.trim()) && (!trimmedKingName || !normalizedKingBib)) {
-      setEditorError("Enter both King name and badge number, or leave both empty.");
-      return;
-    }
-    if ((trimmedQueenName || majorQueenBib.trim()) && (!trimmedQueenName || !normalizedQueenBib)) {
-      setEditorError("Enter both Queen name and badge number, or leave both empty.");
-      return;
-    }
-    if (normalizedKingBib && normalizedQueenBib && normalizedKingBib === normalizedQueenBib) {
-      setEditorError("King and Queen badge numbers must be different.");
-      return;
-    }
-
-    savingMajorRef.current = true;
-    setSavingMajor(true);
-    setEditorError("");
+  async function handleStartEvent(ev: UnifiedEvent, primary: EventPrimarySession | null) {
+    if (!canWrite || actionBusyRef.current) return;
+    actionBusyRef.current = true;
+    setBusyId(ev.id);
     setError("");
     setNotice("");
     try {
-      const payload = {
-        name: trimmedName,
-        code: normalizedCode,
-        badgeStyle: majorBadgeStyle,
-        kingCandidate:
-          trimmedKingName && normalizedKingBib
-            ? { name: trimmedKingName, bibNumber: normalizedKingBib }
-            : null,
-        queenCandidate:
-          trimmedQueenName && normalizedQueenBib
-            ? { name: trimmedQueenName, bibNumber: normalizedQueenBib }
-            : null,
-      };
-      if (editingMajorId) {
-        await updateMajor(editingMajorId, payload);
-        setNotice(`Updated major ${payload.code}.`);
-      } else {
-        await createMajor(payload);
-        setNotice(`Created major ${payload.code}.`);
+      let targetSessionId = primary?.id;
+      if (!targetSessionId || primary?.status === "COMPLETED" || primary?.status === "CANCELLED") {
+        const created = await unifiedElectionApi.createSession({
+          eventId: ev.id,
+          name: ev.name.slice(0, 255),
+        });
+        targetSessionId = String((created.session as { id: string }).id);
       }
-      resetMajorEditor();
-      setDrawerOpen(false);
-      setReload((n) => n + 1);
+      await unifiedElectionApi.transition(targetSessionId, "start");
+      setNotice(`Voting is now live for "${ev.name}".`);
+      invalidateElectionData();
     } catch (cause) {
-      setEditorError(cause instanceof Error ? cause.message : "Could not save major");
+      setError(cause instanceof Error ? cause.message : "Could not start voting");
     } finally {
-      setSavingMajor(false);
-      savingMajorRef.current = false;
+      setBusyId("");
+      actionBusyRef.current = false;
     }
   }
 
-  async function handleToggleMajorActive(major: ManagedMajor) {
-    if (!canWrite || majorBusyRef.current) return;
-    const nextActive = !major.isActive;
-    majorBusyRef.current = true;
-    setMajorStatusBusyId(major.id);
-    setDeactivateMajorTarget(null);
-    setError("");
-    setNotice("");
-    try {
-      await setMajorActive(major.id, nextActive);
-      setNotice(`${major.code} marked ${nextActive ? "active" : "inactive"}.`);
-      setReload((n) => n + 1);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not update major status");
-    } finally {
-      setMajorStatusBusyId("");
-      majorBusyRef.current = false;
-    }
-  }
-
-  async function handleDeleteMajor() {
-    if (!deleteMajorTarget || majorBusyRef.current) return;
-    const target = deleteMajorTarget;
-    setDeleteMajorTarget(null);
-    majorBusyRef.current = true;
-    setMajorStatusBusyId(target.id);
-    setError("");
-    setNotice("");
-    try {
-      await deleteMajor(target.id);
-      if (editingMajorId === target.id) resetMajorEditor();
-      if (targetMajorId === target.id) setTargetMajorId("");
-      setNotice(`Deleted major ${target.code}.`);
-      setReload((n) => n + 1);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not delete major");
-    } finally {
-      setMajorStatusBusyId("");
-      majorBusyRef.current = false;
-    }
-  }
-
-  async function actSession(
+  async function handleTransitionEvent(
+    ev: UnifiedEvent,
     sessionId: string,
-    action: "ready" | "start" | "pause" | "resume" | "complete" | "cancel",
+    action: "pause" | "resume" | "complete",
   ) {
-    if (!canWrite || sessionBusyRef.current) return;
-    sessionBusyRef.current = true;
-    setSessionBusyId(sessionId);
+    if (!canWrite || actionBusyRef.current) return;
+    actionBusyRef.current = true;
+    setBusyId(ev.id);
     setError("");
     setNotice("");
     try {
       await unifiedElectionApi.transition(sessionId, action);
-      setNotice(`Session ${action} succeeded.`);
-      setReload((n) => n + 1);
+      setNotice(
+        action === "pause"
+          ? `Paused "${ev.name}".`
+          : action === "resume"
+            ? `Resumed "${ev.name}".`
+            : `Ended voting for "${ev.name}".`,
+      );
+      invalidateElectionData();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : `Could not ${action} session`);
+      setError(cause instanceof Error ? cause.message : `Could not ${action} voting`);
     } finally {
-      setSessionBusyId("");
-      sessionBusyRef.current = false;
+      setBusyId("");
+      actionBusyRef.current = false;
     }
   }
 
-  async function handleQuickEventPlayPause(ev: UnifiedEvent) {
-    if (!canWrite || sessionBusyRef.current) return;
-    const evSessions = sessions.filter((s) => s.eventId === ev.id);
-    const runningSess = evSessions.find((s) => s.status === "RUNNING");
-    const pausedSess = evSessions.find((s) => s.status === "PAUSED");
-    const readySess = evSessions.find((s) => s.status === "READY");
-    const draftSess = evSessions.find((s) => s.status === "DRAFT");
-
-    sessionBusyRef.current = true;
-    setSessionBusyId(ev.id);
+  async function handleStartNewRound() {
+    if (!resetTarget || actionBusyRef.current) return;
+    const { ev, sessionId } = resetTarget;
+    setResetTarget(null);
+    actionBusyRef.current = true;
+    setBusyId(ev.id);
     setError("");
     setNotice("");
     try {
-      if (runningSess) {
-        await unifiedElectionApi.transition(runningSess.id, "pause");
-        setNotice(`Paused "${ev.name}".`);
-      } else if (pausedSess) {
-        await unifiedElectionApi.transition(pausedSess.id, "resume");
-        setNotice(`Resumed "${ev.name}".`);
-      } else if (readySess) {
-        await unifiedElectionApi.transition(readySess.id, "start");
-        setNotice(`Started "${ev.name}".`);
-      } else if (draftSess) {
-        await unifiedElectionApi.transition(draftSess.id, "ready");
-        await unifiedElectionApi.transition(draftSess.id, "start");
-        setNotice(`Started "${ev.name}".`);
-      } else {
-        if (ev.status === "COMPLETED" || ev.status === "ARCHIVED") {
-          throw new Error("Closed events cannot be started.");
-        }
-        const created = await unifiedElectionApi.createSession({
-          eventId: ev.id,
-          name: `${ev.name} Session`.slice(0, 255),
-        });
-        const newId = String((created.session as { id: string }).id);
-        await unifiedElectionApi.transition(newId, "ready");
-        await unifiedElectionApi.transition(newId, "start");
-        setNotice(`Created and started session for "${ev.name}".`);
-      }
-      setReload((n) => n + 1);
+      await unifiedElectionApi.archiveReset(sessionId);
+      setNotice(`Previous round archived for "${ev.name}". Ready to start the new round.`);
+      invalidateElectionData();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not toggle event session");
+      setError(cause instanceof Error ? cause.message : "Could not start a new round");
     } finally {
-      setSessionBusyId("");
-      sessionBusyRef.current = false;
-    }
-  }
-
-  async function handleCreateSession(e: FormEvent) {
-    e.preventDefault();
-    if (!canWrite || creatingSessionRef.current || !newSessionEventId) return;
-    creatingSessionRef.current = true;
-    setCreatingSession(true);
-    setSessionFormError("");
-    try {
-      await unifiedElectionApi.createSession({
-        eventId: newSessionEventId,
-        name: newSessionName.trim(),
-      });
-      setNewSessionEventId("");
-      setNewSessionName("");
-      setNotice("Created voting session.");
-      setReload((n) => n + 1);
-    } catch (cause) {
-      setSessionFormError(cause instanceof Error ? cause.message : "Could not create session");
-    } finally {
-      setCreatingSession(false);
-      creatingSessionRef.current = false;
+      setBusyId("");
+      actionBusyRef.current = false;
     }
   }
 
   async function handleDeleteEvent() {
-    if (!deleteEventTarget) return;
+    if (!deleteEventTarget || actionBusyRef.current) return;
     const target = deleteEventTarget;
     setDeleteEventTarget(null);
+    actionBusyRef.current = true;
+    setBusyId(target.id);
     setError("");
     setNotice("");
     try {
       await unifiedElectionApi.deleteEvent(target.id);
-      if (selectedEventId === target.id) resetEventEditor();
+      if (selectedEventId === target.id) resetEventForm();
       setNotice(`Deleted "${target.name}".`);
-      setReload((n) => n + 1);
+      invalidateElectionData();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not delete event");
+    } finally {
+      setBusyId("");
+      actionBusyRef.current = false;
     }
   }
 
-  async function handleArchiveReset() {
-    if (!resetTarget) return;
-    const target = resetTarget;
-    const replacement = resetName.trim() || `${target.name} (Reset)`;
-    setResetTarget(null);
+  async function handleDeleteSession() {
+    if (!deleteSessionTarget || actionBusyRef.current) return;
+    const target = deleteSessionTarget;
+    setDeleteSessionTarget(null);
+    actionBusyRef.current = true;
+    setBusyId(target.id);
     setError("");
     setNotice("");
     try {
-      await unifiedElectionApi.archiveReset(target.id, replacement);
-      setNotice(`Archived "${target.name}" and created "${replacement}".`);
-      setReload((n) => n + 1);
+      await unifiedElectionApi.deleteSession(target.id);
+      setNotice(`Deleted session "${target.name}".`);
+      invalidateElectionData();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not archive and reset session");
+      setError(cause instanceof Error ? cause.message : "Could not delete session");
+    } finally {
+      setBusyId("");
+      actionBusyRef.current = false;
     }
   }
 
@@ -801,7 +726,7 @@ function UnifiedElectionContent({
       const list = await unifiedElectionApi.eventCandidates(ev.id);
       setRosterCandidates(list);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load event roster");
+      setError(cause instanceof Error ? cause.message : "Could not load candidate roster");
     } finally {
       setRosterLoading(false);
     }
@@ -855,7 +780,7 @@ function UnifiedElectionContent({
       setResultsData(data);
       setOverrideTarget(null);
       setOverrideReason("");
-      setNotice("Tie administratively resolved.");
+      setNotice("Tie resolved.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not resolve tie");
     } finally {
@@ -865,36 +790,101 @@ function UnifiedElectionContent({
   }
 
   const pagedEvents = paginateRows(events, eventsPage, TABLE_PAGE_SIZE);
-  const pagedSessions = paginateRows(sessions, sessionsPage, TABLE_PAGE_SIZE);
-  const selectedMajorCsv = targetMajorId ? currentMajorCsvMap.get(targetMajorId) : undefined;
-  const activeMajorsCount = activeMajors.length;
+  const pagedHistory = paginateRows(historySessions, historyPage, TABLE_PAGE_SIZE);
+  const latestStagedCsv =
+    stagedCsvBatches.length > 0 ? stagedCsvBatches[stagedCsvBatches.length - 1] : undefined;
 
   return (
-    <AdminLayout title="Events & Majors">
+    <AdminLayout title="Voting Events">
       <div className="cc-page-heading">
         <div>
-          <h1>Voting Events &amp; Major Categories</h1>
-          <p>
-            Configure voting sessions, schedules, engineering departments, and active ballot
-            eligibility.
-          </p>
+          <h1>Voting Events</h1>
+          <p>Create events, upload candidates, start or pause voting, and view results.</p>
         </div>
-        {canWrite && (
-          <button className="cc-primary" type="button" onClick={startCreateNewEvent}>
-            <IconAdd width={18} height={18} />
-            <span>Create New Event</span>
-          </button>
-        )}
+        <div className="em-heading-actions">
+          <Link className="cc-secondary" to="/admin/majors">
+            Manage Majors
+          </Link>
+          {canWrite && (
+            <button className="cc-primary" type="button" onClick={openCreateDrawer}>
+              <IconAdd width={18} height={18} />
+              <span>Create Event</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {control && (control.votingSystemLocked || control.activeMode) && (
-        <section className={control.votingSystemLocked ? "cc-error" : "em-inline-note"} role="status">
-          {control.reason}
-          {control.releaseRequirement && <> {control.releaseRequirement}</>}
+      {control?.votingSystemLocked ? (
+        <section className="em-status-banner is-locked" role="status">
+          <span>Voting is currently locked by a Super Admin. Unlock it in System Settings to start voting.</span>
         </section>
-      )}
+      ) : control?.activeMode ? (
+        <section className="em-status-banner" role="status">
+          <span>
+            <strong>
+              {control.activeSessionStatus === "PAUSED" ? "Paused:" : "Live now:"}
+            </strong>{" "}
+            {control.activeEventName ?? control.activeSessionName ?? "Active event"} — pause or end
+            it before starting another event.
+          </span>
+        </section>
+      ) : null}
 
-      {error && <ErrorState>{error}</ErrorState>}
+      <section aria-label="Events summary" className="cc-dashboard-stats">
+        <MotionKpiCard index={0} className="cc-content-card cc-dashboard-stat">
+          <div className="st-kpi-head">
+            <h2>Total Events</h2>
+            <span className="st-kpi-icon is-slate" aria-hidden="true">
+              <IconEvent width={18} height={18} />
+            </span>
+          </div>
+          <div>
+            <strong className="st-kpi-num">{kpiCounts.total}</strong>
+            <p>Configured voting events</p>
+          </div>
+        </MotionKpiCard>
+
+        <MotionKpiCard index={1} className="cc-content-card cc-dashboard-stat">
+          <div className="st-kpi-head">
+            <h2>Active</h2>
+            <span className="st-kpi-icon is-green" aria-hidden="true">
+              <IconPlayCircle width={18} height={18} />
+            </span>
+          </div>
+          <div>
+            <strong className="st-kpi-num">{kpiCounts.live}</strong>
+            <p>Live or paused right now</p>
+          </div>
+        </MotionKpiCard>
+
+        <MotionKpiCard index={2} className="cc-content-card cc-dashboard-stat">
+          <div className="st-kpi-head">
+            <h2>Ready</h2>
+            <span className="st-kpi-icon is-gold" aria-hidden="true">
+              <IconCheck width={18} height={18} />
+            </span>
+          </div>
+          <div>
+            <strong className="st-kpi-num">{kpiCounts.ready}</strong>
+            <p>Ready to start in one click</p>
+          </div>
+        </MotionKpiCard>
+
+        <MotionKpiCard index={3} className="cc-content-card cc-dashboard-stat">
+          <div className="st-kpi-head">
+            <h2>Ended</h2>
+            <span className="st-kpi-icon is-slate" aria-hidden="true">
+              <IconBarChart width={18} height={18} />
+            </span>
+          </div>
+          <div>
+            <strong className="st-kpi-num">{kpiCounts.ended}</strong>
+            <p>Closed with results ready</p>
+          </div>
+        </MotionKpiCard>
+      </section>
+
+      {displayError && <ErrorState>{displayError}</ErrorState>}
       {notice && (
         <p className="cc-feedback" role="status">
           {notice}
@@ -902,38 +892,450 @@ function UnifiedElectionContent({
       )}
 
       {loading ? (
-        <LoadingState>Loading voting events and major categories…</LoadingState>
+        <LoadingState>Loading voting events…</LoadingState>
       ) : (
-        <div className="em-full-width">
-          <div className="em-main-col">
-            {/* Card 1: Voting Events */}
-            <section className="cc-content-card em-card">
-              <div className="em-card-head">
-                <div className="em-card-title-group">
-                  <span className="em-icon-tile" aria-hidden="true">
-                    <IconEvent width={18} height={18} />
-                  </span>
-                  <div>
-                    <h2>Voting Events</h2>
-                    <p>Select an event row to inspect or edit its schedule and ballot rules</p>
-                  </div>
-                </div>
-                <span className="em-pill-count">
-                  {sessions.length} {sessions.length === 1 ? "Session" : "Sessions"}
+        <div className="em-main-col">
+          {/* Primary Events Table */}
+          <section className="cc-content-card em-card">
+            <div className="em-card-head">
+              <div className="em-card-title-group">
+                <span className="em-icon-tile" aria-hidden="true">
+                  <IconEvent width={18} height={18} />
                 </span>
+                <div>
+                  <h2>All Events</h2>
+                  <p>Each event manages its own voting session automatically</p>
+                </div>
+              </div>
+              <span className="em-pill-count">
+                {events.length} {events.length === 1 ? "Event" : "Events"}
+              </span>
+            </div>
+
+            {events.length === 0 ? (
+              <EmptyState>
+                No voting events yet. Click <strong>Create Event</strong> to set up your first gala
+                vote.
+              </EmptyState>
+            ) : (
+              <>
+                <DataTable label="Voting events">
+                  <thead className="em-events-table">
+                    <tr>
+                      <th scope="col">Event</th>
+                      <th scope="col">Duration</th>
+                      <th scope="col">Status</th>
+                      <th scope="col" style={{ textAlign: "right" }}>
+                        Votes
+                      </th>
+                      <th scope="col" style={{ textAlign: "right" }}>
+                        Actions
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="em-events-table">
+                    {pagedEvents.items.map((ev) => {
+                      const primary = primaryByEventId.get(ev.id) ?? null;
+                      const display = deriveEventDisplay(ev, primary);
+                      const isOtherActive = Boolean(
+                        control?.activeSessionId &&
+                          control.activeSessionId !== primary?.id,
+                      );
+                      const startBlocked = Boolean(
+                        control?.votingSystemLocked || isOtherActive,
+                      );
+                      const canDelete =
+                        canWrite &&
+                        display.kind !== "LIVE" &&
+                        display.kind !== "PAUSED" &&
+                        (ev.votesCast ?? 0) === 0;
+                      const rowBusy = busyId !== "";
+                      const durationSec = primary?.durationSeconds ?? ev.defaultDurationSeconds;
+
+                      return (
+                        <tr key={ev.id}>
+                          <td className="em-event-name-cell">
+                            <strong>{ev.name}</strong>
+                            <div className="em-event-meta">
+                              <span
+                                className={`cc-code${ev.electionMode === "WHOLE" ? " is-navy" : ""}`}
+                              >
+                                {ev.electionMode === "BY_MAJOR" ? "Major" : "Whole"}
+                              </span>
+                              <button
+                                type="button"
+                                className={`em-roster-link${ev.candidateCount === 0 ? " is-warn" : ""}`}
+                                onClick={() => void openRoster(ev)}
+                              >
+                                {ev.candidateCount > 0
+                                  ? `${ev.candidateCount} candidates`
+                                  : "No candidates"}
+                              </button>
+                            </div>
+                          </td>
+                          <td className="em-duration-cell">
+                            {display.kind === "LIVE" && primary?.deadlineAt ? (
+                              <>
+                                <span>{formatDuration(durationSec)}</span>
+                                <small>
+                                  {formatCountdownMs(new Date(primary.deadlineAt).getTime() - now)}{" "}
+                                  left
+                                </small>
+                              </>
+                            ) : display.kind === "PAUSED" && primary?.remainingMs != null ? (
+                              <>
+                                <span>{formatDuration(durationSec)}</span>
+                                <small>{formatCountdownMs(primary.remainingMs)} remaining</small>
+                              </>
+                            ) : (
+                              formatDuration(durationSec)
+                            )}
+                          </td>
+                          <td>
+                            <span className={`cc-badge ${display.className}`}>
+                              <span aria-hidden="true" />
+                              {display.label}
+                            </span>
+                          </td>
+                          <td className="cc-tabular" style={{ textAlign: "right", fontWeight: 700 }}>
+                            {(ev.votesCast ?? 0).toLocaleString()}
+                          </td>
+                          <td>
+                            <div className="em-row-actions" style={{ gap: 6, flexWrap: "wrap" }}>
+                              {canWrite && display.kind === "READY" && (
+                                <button
+                                  type="button"
+                                  className="em-btn-sm is-primary"
+                                  disabled={rowBusy || startBlocked || ev.candidateCount === 0}
+                                  title={
+                                    control?.votingSystemLocked
+                                      ? "System is locked"
+                                      : isOtherActive
+                                        ? "Another event is currently active"
+                                        : ev.candidateCount === 0
+                                          ? "Add candidates before starting"
+                                          : "Start voting"
+                                  }
+                                  onClick={() => void handleStartEvent(ev, primary)}
+                                >
+                                  <IconPlayCircle width={15} height={15} />
+                                  <span>Start</span>
+                                </button>
+                              )}
+
+                              {canWrite && display.kind === "LIVE" && primary && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="em-btn-sm"
+                                    disabled={rowBusy}
+                                    onClick={() =>
+                                      void handleTransitionEvent(ev, primary.id, "pause")
+                                    }
+                                  >
+                                    <IconPauseCircle width={15} height={15} />
+                                    <span>Pause</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="em-btn-sm is-danger"
+                                    disabled={rowBusy}
+                                    onClick={() =>
+                                      setEndEventTarget({ ev, sessionId: primary.id })
+                                    }
+                                  >
+                                    <span>End</span>
+                                  </button>
+                                </>
+                              )}
+
+                              {canWrite && display.kind === "PAUSED" && primary && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="em-btn-sm is-primary"
+                                    disabled={rowBusy || Boolean(control?.votingSystemLocked)}
+                                    onClick={() =>
+                                      void handleTransitionEvent(ev, primary.id, "resume")
+                                    }
+                                  >
+                                    <IconPlayCircle width={15} height={15} />
+                                    <span>Resume</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="em-btn-sm is-danger"
+                                    disabled={rowBusy}
+                                    onClick={() =>
+                                      setEndEventTarget({ ev, sessionId: primary.id })
+                                    }
+                                  >
+                                    <span>End</span>
+                                  </button>
+                                </>
+                              )}
+
+                              {primary &&
+                                (display.kind === "ENDED" ||
+                                  display.kind === "LIVE" ||
+                                  display.kind === "PAUSED" ||
+                                  (ev.votesCast ?? 0) > 0) && (
+                                  <button
+                                    type="button"
+                                    className="em-btn-sm"
+                                    onClick={() => void openResults(primary.id)}
+                                  >
+                                    <IconBarChart width={15} height={15} />
+                                    <span>Results</span>
+                                  </button>
+                                )}
+
+                              {isSuperAdmin && display.kind === "ENDED" && primary && (
+                                <button
+                                  type="button"
+                                  className="em-btn-sm"
+                                  disabled={rowBusy}
+                                  title="Archive current ballots and start a fresh round"
+                                  onClick={() =>
+                                    setResetTarget({ ev, sessionId: primary.id })
+                                  }
+                                >
+                                  <IconReset width={14} height={14} />
+                                  <span>New Round</span>
+                                </button>
+                              )}
+
+                              {canWrite && ev.status !== "COMPLETED" && ev.status !== "ARCHIVED" && (
+                                <button
+                                  type="button"
+                                  className="st-icon-btn"
+                                  disabled={rowBusy}
+                                  aria-label={`Edit ${ev.name}`}
+                                  title="Edit event"
+                                  onClick={() => openEditDrawer(ev)}
+                                >
+                                  <IconEdit width={15} height={15} />
+                                </button>
+                              )}
+
+                              {canWrite && (
+                                <button
+                                  type="button"
+                                  className="st-icon-btn is-danger"
+                                  disabled={rowBusy || !canDelete}
+                                  aria-label={`Delete ${ev.name}`}
+                                  title={
+                                    display.kind === "LIVE" || display.kind === "PAUSED"
+                                      ? "End voting before deleting"
+                                      : (ev.votesCast ?? 0) > 0
+                                        ? "Events with recorded votes cannot be deleted"
+                                        : "Delete event"
+                                  }
+                                  onClick={() => setDeleteEventTarget(ev)}
+                                >
+                                  <IconDelete width={15} height={15} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </DataTable>
+                <TablePagination
+                  page={pagedEvents.page}
+                  total={pagedEvents.total}
+                  onPageChange={setEventsPage}
+                  label="Voting events pagination"
+                />
+              </>
+            )}
+          </section>
+
+          {/* Results & Tie Resolution Panel */}
+          {(resultsLoading || resultsData) && (
+            <section className="cc-content-card em-card" aria-label="Event results">
+              <div className="em-results-head">
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 17 }}>
+                    Results{resultsData ? ` — ${resultsData.session.name}` : ""}
+                  </h2>
+                  {resultsData && (
+                    <p style={{ margin: "2px 0 0", fontSize: 12.5, color: "#5f6e84" }}>
+                      {resultsData.session.ballotsCast} ballots ·{" "}
+                      {resultsData.session.distinctParticipants} voters
+                      {resultsData.votesHidden ? " · Live counts hidden" : ""}
+                    </p>
+                  )}
+                </div>
+                {resultsData && (
+                  <button
+                    type="button"
+                    className="em-btn-sm"
+                    onClick={() => setResultsData(null)}
+                  >
+                    Close
+                  </button>
+                )}
               </div>
 
-              {events.length === 0 ? (
-                <EmptyState>
-                  No voting events yet. Create one using the Event Editor on the right.
-                </EmptyState>
+              {resultsLoading ? (
+                <LoadingState>Loading results…</LoadingState>
+              ) : resultsData?.scopes.length === 0 ? (
+                <EmptyState>No results recorded yet.</EmptyState>
               ) : (
+                <div style={{ display: "grid", gap: 14 }}>
+                  {resultsData?.scopes.map((scope) => {
+                    const pagedScope = paginateRows(
+                      scope.candidates,
+                      scopePages[scope.id] ?? 1,
+                      TABLE_PAGE_SIZE,
+                    );
+                    return (
+                      <div
+                        key={scope.id}
+                        style={{
+                          border: "1px solid #e2e8f0",
+                          borderRadius: 12,
+                          padding: 14,
+                        }}
+                      >
+                        <div className="cc-card-top" style={{ marginBottom: 10 }}>
+                          <strong>
+                            {scope.majorName ? `${scope.majorName} · ` : "University-wide · "}
+                            {scope.category === "KING" ? "King" : "Queen"}
+                          </strong>
+                          <span className={`cc-badge is-${scope.status.toLowerCase()}`}>
+                            <span aria-hidden="true" />
+                            {scope.status}
+                          </span>
+                        </div>
+
+                        {scope.winner && (
+                          <p className="cc-feedback" style={{ marginBottom: 10 }}>
+                            Winner confirmed (
+                            {scope.winner.resolutionMethod === "ADMIN_TIE_OVERRIDE"
+                              ? "Tie resolved"
+                              : "Direct"}
+                            )
+                            {scope.winner.overrideReason
+                              ? ` — ${scope.winner.overrideReason}`
+                              : ""}
+                          </p>
+                        )}
+
+                        <DataTable label="Scope candidates">
+                          <thead>
+                            <tr>
+                              <th>Rank</th>
+                              <th>Candidate</th>
+                              <th>Votes</th>
+                              <th style={{ textAlign: "right" }}>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {pagedScope.items.map((c) => (
+                              <tr key={c.contestantId}>
+                                <td className="cc-tabular">
+                                  {c.rank !== null ? `#${c.rank}` : "—"}
+                                </td>
+                                <td>
+                                  <strong>{c.name}</strong>{" "}
+                                  <span className="cc-code">#{c.bibNumber.replace(/^#/, "")}</span>
+                                </td>
+                                <td className="cc-tabular">
+                                  {c.voteCount !== null ? c.voteCount : "Hidden"}
+                                </td>
+                                <td style={{ textAlign: "right" }}>
+                                  {canWrite &&
+                                    resultsData.session.status === "COMPLETED" &&
+                                    !resultsData.votesHidden &&
+                                    !scope.winner &&
+                                    scope.status === "READY" &&
+                                    c.rank === 1 && (
+                                      <button
+                                        type="button"
+                                        className="em-btn-sm"
+                                        disabled={confirmingScopeId !== ""}
+                                        onClick={() =>
+                                          void handleConfirmWinner(
+                                            resultsData.session.id,
+                                            scope.id,
+                                            c.contestantId,
+                                          )
+                                        }
+                                      >
+                                        {confirmingScopeId === scope.id
+                                          ? "Confirming…"
+                                          : "Confirm Winner"}
+                                      </button>
+                                    )}
+                                  {isSuperAdmin &&
+                                    resultsData.session.status === "COMPLETED" &&
+                                    !resultsData.votesHidden &&
+                                    !scope.winner &&
+                                    scope.status === "TIED" &&
+                                    c.isTopTied && (
+                                      <button
+                                        type="button"
+                                        className="em-btn-sm is-primary"
+                                        onClick={() => {
+                                          setOverrideTarget({
+                                            sessionId: resultsData.session.id,
+                                            scopeId: scope.id,
+                                            contestantId: c.contestantId,
+                                            candidateName: c.name,
+                                          });
+                                          setOverrideReason("");
+                                        }}
+                                      >
+                                        Resolve Tie
+                                      </button>
+                                    )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </DataTable>
+                        <TablePagination
+                          page={pagedScope.page}
+                          total={pagedScope.total}
+                          onPageChange={(nextPage) =>
+                            setScopePages((prev) => ({ ...prev, [scope.id]: nextPage }))
+                          }
+                          label="Scope candidates pagination"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Collapsible Session History — only visible when extra/cancelled sessions exist */}
+          {historySessions.length > 0 && (
+            <section className="cc-content-card em-card">
+              <button
+                type="button"
+                className="em-history-toggle"
+                aria-expanded={historyOpen}
+                onClick={() => setHistoryOpen((v) => !v)}
+              >
+                <h2>
+                  Past Sessions ({historySessions.length})
+                </h2>
+                <span>{historyOpen ? "Hide" : "Show"}</span>
+              </button>
+
+              {historyOpen && (
                 <>
-                  <DataTable label="Voting events">
-                    <thead className="em-events-table">
+                  <DataTable label="Past sessions">
+                    <thead>
                       <tr>
-                        <th scope="col">Event Name</th>
-                        <th scope="col">Session Type</th>
+                        <th scope="col">Session</th>
+                        <th scope="col">Event</th>
                         <th scope="col">Status</th>
                         <th scope="col" style={{ textAlign: "right" }}>
                           Votes
@@ -943,413 +1345,53 @@ function UnifiedElectionContent({
                         </th>
                       </tr>
                     </thead>
-                    <tbody className="em-events-table">
-                      {pagedEvents.items.map((ev) => {
-                        const evSessions = sessions.filter((s) => s.eventId === ev.id);
-                        const statusInfo = deriveEventStatusDisplay(ev, evSessions);
-                        const isRunning = evSessions.some((s) => s.status === "RUNNING");
-                        const resettableSess =
-                          evSessions.find((s) => s.status !== "CANCELLED") ?? null;
-                        const stats = ev.majorCsvStats ?? [];
-                        const rowLocked =
-                          !isRunning &&
-                          (ev.status === "COMPLETED" ||
-                            ev.status === "ARCHIVED" ||
-                            Boolean(control?.votingSystemLocked) ||
-                            Boolean(
-                              control?.activeMode &&
-                                !evSessions.some((s) => s.id === control.activeSessionId),
-                            ));
-
-                        return (
-                          <tr
-                            key={ev.id}
-                            className={`is-clickable${selectedEventId === ev.id ? " is-selected" : ""}`}
-                            onClick={() => loadEventIntoEditor(ev)}
-                          >
-                            <td className="em-event-name-cell">
-                              <strong>{ev.name}</strong>
-                              {ev.electionMode === "BY_MAJOR" ? (
-                                <small className={ev.hasCsvImport ? "is-ready" : "is-warn"}>
-                                  {stats.length > 0
-                                    ? stats
-                                        .map((s) => `${s.majorCode}: ${s.boyCount}B/${s.girlCount}G`)
-                                        .join(" · ")
-                                    : "No CSV uploaded"}
-                                </small>
-                              ) : (
-                                <small>
-                                  {ev.majorCount ?? 0} major{ev.majorCount === 1 ? "" : "s"} ·{" "}
-                                  {ev.candidateCount} candidates
-                                </small>
-                              )}
-                            </td>
-                            <td className="em-session-type">
-                              {ev.electionMode === "BY_MAJOR"
-                                ? "CSV Upload (15+ / gender)"
-                                : "Text Box (2 / major)"}
-                            </td>
-                            <td>
-                              <span className={`cc-badge ${statusInfo.className}`}>
-                                <span aria-hidden="true" />
-                                {statusInfo.label}
-                              </span>
-                            </td>
-                            <td className="cc-tabular" style={{ textAlign: "right", fontWeight: 700 }}>
-                              {(ev.votesCast ?? 0).toLocaleString()}
-                            </td>
-                            <td onClick={(e) => e.stopPropagation()}>
-                              <div className="em-row-actions">
-                                {canWrite && (
-                                  <button
-                                    type="button"
-                                    className="st-icon-btn"
-                                    aria-label={`Edit ${ev.name}`}
-                                    onClick={() => loadEventIntoEditor(ev)}
-                                  >
-                                    <IconEdit width={15} height={15} />
-                                  </button>
-                                )}
-                                {canWrite && (
-                                  <button
-                                    type="button"
-                                    className="st-icon-btn"
-                                    disabled={rowLocked || sessionBusyId !== ""}
-                                    aria-label={isRunning ? `Pause ${ev.name}` : `Start ${ev.name}`}
-                                    title={isRunning ? "Pause active session" : "Start session"}
-                                    onClick={() => void handleQuickEventPlayPause(ev)}
-                                  >
-                                    {isRunning ? (
-                                      <IconPauseCircle width={16} height={16} />
-                                    ) : (
-                                      <IconPlayCircle width={16} height={16} />
-                                    )}
-                                  </button>
-                                )}
-                                {isSuperAdmin && (
-                                  <button
-                                    type="button"
-                                    className="st-icon-btn"
-                                    disabled={!resettableSess || sessionBusyId !== ""}
-                                    aria-label={`Reset ${ev.name}`}
-                                    title={resettableSess ? "Archive & reset votes" : "No session to reset"}
-                                    onClick={() => {
-                                      if (!resettableSess) return;
-                                      setResetTarget(resettableSess);
-                                      setResetName(`${resettableSess.name.slice(0, 247)} (Reset)`);
-                                    }}
-                                  >
-                                    <IconReset width={15} height={15} />
-                                  </button>
-                                )}
-                                {canWrite && (
-                                  <button
-                                    type="button"
-                                    className="st-icon-btn is-danger"
-                                    aria-label={`Delete ${ev.name}`}
-                                    onClick={() => setDeleteEventTarget(ev)}
-                                  >
-                                    <IconDelete width={15} height={15} />
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </DataTable>
-                  <TablePagination
-                    page={pagedEvents.page}
-                    total={pagedEvents.total}
-                    onPageChange={setEventsPage}
-                    label="Voting events pagination"
-                  />
-                </>
-              )}
-            </section>
-
-            {/* Card 2: Major Categories */}
-            <section className="cc-content-card em-card">
-              <div className="em-card-head">
-                <div className="em-card-title-group">
-                  <span className="em-icon-tile is-gold" aria-hidden="true">
-                    <IconCategory width={18} height={18} />
-                  </span>
-                  <div>
-                    <h2>Major Categories</h2>
-                    <p>Engineering departments eligible for Major &amp; Whole Gala ballots</p>
-                  </div>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span className="em-pill-count">
-                    {activeMajorsCount} Active {activeMajorsCount === 1 ? "Major" : "Majors"}
-                  </span>
-                  {canWrite && (
-                    <button
-                      type="button"
-                      className="cc-secondary"
-                      style={{ minHeight: 34, padding: "0 12px", fontSize: 12 }}
-                      onClick={() => {
-                        resetMajorEditor();
-                        setEditorTab("major");
-                        setDrawerOpen(true);
-                      }}
-                    >
-                      + Add Major
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {majors.length === 0 ? (
-                <EmptyState>No majors yet. Add your first department in Major Editor.</EmptyState>
-              ) : (
-                <div className="em-major-grid">
-                  {majors.map((major) => {
-                    const badgeCls =
-                      major.badgeStyle === "navy"
-                        ? "cc-code is-navy"
-                        : major.badgeStyle === "emerald"
-                          ? "cc-code is-emerald"
-                          : "cc-code";
-                    const csvStat = savedStatsByMajorId.get(major.id);
-                    const staged = stagedCsvByMajor[major.id];
-                    const boys = staged?.boyCount ?? csvStat?.boyCount ?? 0;
-                    const girls = staged?.girlCount ?? csvStat?.girlCount ?? 0;
-                    const hasCsv = boys > 0 || girls > 0;
-                    const csvOk = boys >= MIN_PER_GENDER && girls >= MIN_PER_GENDER;
-                    const wholeLabel =
-                      major.kingCandidate || major.queenCandidate
-                        ? `${major.kingCandidate?.name ?? "—"} & ${major.queenCandidate?.name ?? "—"}`
-                        : "Not set";
-
-                    return (
-                      <article
-                        key={major.id}
-                        className={`em-major-card${editorTab === "major" && editingMajorId === major.id ? " is-selected" : ""}`}
-                      >
-                        <div className="em-major-card-top">
-                          <span className={badgeCls}>{major.code}</span>
-                          <button
-                            type="button"
-                            role="switch"
-                            className="st-switch"
-                            aria-checked={major.isActive}
-                            aria-label={`Toggle ${major.code} active status`}
-                            disabled={!canWrite || majorStatusBusyId !== ""}
-                            onClick={() => {
-                              if (!canWrite) return;
-                              if (major.isActive) setDeactivateMajorTarget(major);
-                              else void handleToggleMajorActive(major);
-                            }}
-                          >
-                            <span className="st-switch-thumb">
-                              {major.isActive && <IconCheck width={11} height={11} />}
-                            </span>
-                          </button>
-                        </div>
-
-                        <h3>{major.name}</h3>
-
-                        <div className="em-major-meta">
-                          <span className={hasCsv ? (csvOk ? "is-valid" : "is-short") : undefined}>
-                            CSV: {boys} Boys • {girls} Girls
-                          </span>
-                          <span>Whole: {wholeLabel}</span>
-                        </div>
-
-                        {canWrite && (
-                          <div className="em-major-card-actions">
-                            <button
-                              type="button"
-                              className="st-icon-btn"
-                              aria-label={`Edit ${major.code}`}
-                              onClick={() => loadMajorIntoEditor(major)}
-                            >
-                              <IconEdit width={15} height={15} />
-                            </button>
-                            <button
-                              type="button"
-                              className="st-icon-btn is-danger"
-                              aria-label={`Delete ${major.code}`}
-                              disabled={majorStatusBusyId !== ""}
-                              onClick={() => setDeleteMajorTarget(major)}
-                            >
-                              <IconDelete width={15} height={15} />
-                            </button>
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* Card 3: Voting Sessions (preserves complete lifecycle & results) */}
-            <section className="cc-content-card em-card">
-              <div className="em-card-head">
-                <div>
-                  <h2 style={{ margin: 0, fontSize: 17 }}>Voting Sessions</h2>
-                  <p style={{ margin: "2px 0 0", fontSize: 12.5, color: "#5f6e84" }}>
-                    Manage session lifecycle, prepare, complete, or inspect results.
-                  </p>
-                </div>
-                {canWrite && events.length > 0 && (
-                  <button
-                    type="button"
-                    className="cc-secondary"
-                    style={{ minHeight: 34, padding: "0 12px", fontSize: 12 }}
-                    onClick={() => {
-                      const target =
-                        events.find((e) => e.id === selectedEventId && e.status !== "COMPLETED" && e.status !== "ARCHIVED") ??
-                        events.find((e) => e.status !== "COMPLETED" && e.status !== "ARCHIVED");
-                      if (!target) {
-                        setError("No open or draft event available to create a session.");
-                        return;
-                      }
-                      setSessionFormError("");
-                      setNewSessionEventId(target.id);
-                      setNewSessionName(`${target.name} Session`.slice(0, 255));
-                    }}
-                  >
-                    + Add Session
-                  </button>
-                )}
-              </div>
-
-              {sessions.length === 0 ? (
-                <EmptyState>No voting sessions created yet.</EmptyState>
-              ) : (
-                <>
-                  <DataTable label="Unified sessions">
-                    <thead>
-                      <tr>
-                        <th scope="col">Session</th>
-                        <th scope="col">Mode</th>
-                        <th scope="col">Status</th>
-                        <th scope="col" style={{ textAlign: "right" }}>
-                          Actions
-                        </th>
-                      </tr>
-                    </thead>
                     <tbody>
-                      {pagedSessions.items.map((s) => {
-                        const modeBlocked = Boolean(
-                          control?.votingSystemLocked ||
-                            (control?.activeMode && control.activeSessionId !== s.id),
-                        );
+                      {pagedHistory.items.map((s) => {
+                        const badge = friendlySessionStatus(s.status);
+                        const canDeleteSess =
+                          canWrite &&
+                          s.status !== "RUNNING" &&
+                          s.status !== "PAUSED" &&
+                          (s.votesCast ?? 0) === 0;
                         return (
                           <tr key={s.id}>
                             <td>
-                              <strong style={{ display: "block" }}>{s.name}</strong>
-                              <small style={{ color: "#5f6e84" }}>{s.eventName}</small>
+                              <strong>{s.name}</strong>
                             </td>
+                            <td style={{ color: "#5f6e84", fontSize: 13 }}>{s.eventName}</td>
                             <td>
-                              <span className="cc-code">
-                                {s.electionMode === "BY_MAJOR" ? "Major" : "Whole"}
+                              <span className={`cc-badge ${badge.className}`}>
+                                <span aria-hidden="true" />
+                                {badge.label}
                               </span>
                             </td>
-                            <td>
-                              <StatusBadge
-                                status={
-                                  s.status as
-                                    | "DRAFT"
-                                    | "READY"
-                                    | "RUNNING"
-                                    | "PAUSED"
-                                    | "COMPLETED"
-                                    | "CANCELLED"
-                                }
-                              />
+                            <td
+                              className="cc-tabular"
+                              style={{ textAlign: "right", fontWeight: 600 }}
+                            >
+                              {(s.votesCast ?? 0).toLocaleString()}
                             </td>
                             <td>
-                              <div className="em-row-actions" style={{ flexWrap: "wrap" }}>
-                                {canWrite && s.status === "DRAFT" && (
-                                  <button
-                                    className="cc-secondary"
-                                    style={{ minHeight: 30, padding: "0 10px", fontSize: 12 }}
-                                    disabled={sessionBusyId !== ""}
-                                    onClick={() => void actSession(s.id, "ready")}
-                                    type="button"
-                                  >
-                                    Prepare
-                                  </button>
-                                )}
-                                {canWrite && s.status === "READY" && (
-                                  <button
-                                    type="button"
-                                    className="st-icon-btn"
-                                    aria-label="Start session"
-                                    disabled={modeBlocked || sessionBusyId !== ""}
-                                    onClick={() => void actSession(s.id, "start")}
-                                  >
-                                    <IconPlayCircle width={16} height={16} />
-                                  </button>
-                                )}
-                                {canWrite && s.status === "RUNNING" && (
-                                  <button
-                                    type="button"
-                                    className="st-icon-btn"
-                                    aria-label="Pause session"
-                                    disabled={sessionBusyId !== ""}
-                                    onClick={() => void actSession(s.id, "pause")}
-                                  >
-                                    <IconPauseCircle width={16} height={16} />
-                                  </button>
-                                )}
-                                {canWrite && s.status === "PAUSED" && (
-                                  <button
-                                    type="button"
-                                    className="st-icon-btn"
-                                    aria-label="Resume session"
-                                    disabled={Boolean(control?.votingSystemLocked) || sessionBusyId !== ""}
-                                    onClick={() => void actSession(s.id, "resume")}
-                                  >
-                                    <IconPlayCircle width={16} height={16} />
-                                  </button>
-                                )}
-                                {canWrite && (s.status === "RUNNING" || s.status === "PAUSED") && (
-                                  <button
-                                    className="cc-secondary"
-                                    style={{ minHeight: 30, padding: "0 10px", fontSize: 12 }}
-                                    disabled={sessionBusyId !== ""}
-                                    onClick={() => void actSession(s.id, "complete")}
-                                    type="button"
-                                  >
-                                    Complete
-                                  </button>
-                                )}
+                              <div className="em-row-actions" style={{ gap: 6 }}>
                                 <button
                                   type="button"
-                                  className="st-icon-btn"
-                                  aria-label="View results"
+                                  className="em-btn-sm"
                                   onClick={() => void openResults(s.id)}
                                 >
-                                  <IconBarChart width={16} height={16} />
+                                  Results
                                 </button>
-                                {isSuperAdmin && s.status !== "CANCELLED" && (
-                                  <button
-                                    type="button"
-                                    className="st-icon-btn"
-                                    aria-label="Archive & Reset"
-                                    disabled={sessionBusyId !== ""}
-                                    onClick={() => {
-                                      setResetTarget(s);
-                                      setResetName(`${s.name.slice(0, 247)} (Reset)`);
-                                    }}
-                                  >
-                                    <IconReset width={15} height={15} />
-                                  </button>
-                                )}
-                                {canWrite && ["DRAFT", "READY", "PAUSED"].includes(s.status) && (
+                                {canWrite && (
                                   <button
                                     type="button"
                                     className="st-icon-btn is-danger"
-                                    aria-label="Cancel session"
-                                    disabled={sessionBusyId !== ""}
-                                    onClick={() => setCancelSessionTarget(s)}
+                                    disabled={busyId !== "" || !canDeleteSess}
+                                    aria-label={`Delete session ${s.name}`}
+                                    title={
+                                      (s.votesCast ?? 0) > 0
+                                        ? "Sessions with recorded votes cannot be deleted"
+                                        : "Delete unused session"
+                                    }
+                                    onClick={() => setDeleteSessionTarget(s)}
                                   >
                                     <IconDelete width={15} height={15} />
                                   </button>
@@ -1362,679 +1404,305 @@ function UnifiedElectionContent({
                     </tbody>
                   </DataTable>
                   <TablePagination
-                    page={pagedSessions.page}
-                    total={pagedSessions.total}
-                    onPageChange={setSessionsPage}
-                    label="Voting sessions pagination"
+                    page={pagedHistory.page}
+                    total={pagedHistory.total}
+                    onPageChange={setHistoryPage}
+                    label="Past sessions pagination"
                   />
                 </>
               )}
             </section>
-
-            {/* Results & Tie Resolution Panel */}
-            {(resultsLoading || resultsData) && (
-              <section className="cc-content-card em-card" aria-label="Unified session results">
-                <div className="em-card-head">
-                  <div>
-                    <h2 style={{ margin: 0, fontSize: 17 }}>
-                      Results{resultsData ? ` — ${resultsData.session.name}` : ""}
-                    </h2>
-                    {resultsData && (
-                      <p style={{ margin: "2px 0 0", fontSize: 12.5, color: "#5f6e84" }}>
-                        {resultsData.session.ballotsCast} ballots ·{" "}
-                        {resultsData.session.distinctParticipants} participants
-                        {resultsData.votesHidden ? " · Live counts masked" : ""}
-                      </p>
-                    )}
-                  </div>
-                  {resultsData && (
-                    <button
-                      type="button"
-                      className="cc-secondary"
-                      style={{ minHeight: 34, padding: "0 12px", fontSize: 12 }}
-                      onClick={() => setResultsData(null)}
-                    >
-                      Close
-                    </button>
-                  )}
-                </div>
-
-                {resultsLoading ? (
-                  <LoadingState>Calculating results…</LoadingState>
-                ) : resultsData?.scopes.length === 0 ? (
-                  <EmptyState>No result scopes yet for this session.</EmptyState>
-                ) : (
-                  <div style={{ display: "grid", gap: 14 }}>
-                    {resultsData?.scopes.map((scope) => {
-                      const pagedScope = paginateRows(
-                        scope.candidates,
-                        scopePages[scope.id] ?? 1,
-                        TABLE_PAGE_SIZE,
-                      );
-                      return (
-                        <div
-                          key={scope.id}
-                          style={{
-                            border: "1px solid #e2e8f0",
-                            borderRadius: 12,
-                            padding: 14,
-                          }}
-                        >
-                          <div className="cc-card-top" style={{ marginBottom: 10 }}>
-                            <strong>
-                              {scope.majorName ? `${scope.majorName} · ` : "University-wide · "}
-                              {scope.category === "KING" ? "King" : "Queen"}
-                            </strong>
-                            <span className={`cc-badge is-${scope.status.toLowerCase()}`}>
-                              <span aria-hidden="true" />
-                              {scope.status}
-                            </span>
-                          </div>
-
-                          {scope.winner && (
-                            <p className="cc-feedback" style={{ marginBottom: 10 }}>
-                              Winner confirmed (
-                              {scope.winner.resolutionMethod === "ADMIN_TIE_OVERRIDE"
-                                ? "Administratively resolved tie"
-                                : "Direct"}
-                              )
-                              {scope.winner.overrideReason
-                                ? ` — Reason: ${scope.winner.overrideReason}`
-                                : ""}
-                            </p>
-                          )}
-
-                          <DataTable label="Scope candidates">
-                            <thead>
-                              <tr>
-                                <th>Rank</th>
-                                <th>Candidate</th>
-                                <th>Votes</th>
-                                <th style={{ textAlign: "right" }}>Action</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {pagedScope.items.map((c) => (
-                                <tr key={c.contestantId}>
-                                  <td className="cc-tabular">{c.rank !== null ? `#${c.rank}` : "—"}</td>
-                                  <td>
-                                    <strong>{c.name}</strong>{" "}
-                                    <span className="cc-code">#{c.bibNumber.replace(/^#/, "")}</span>
-                                  </td>
-                                  <td className="cc-tabular">
-                                    {c.voteCount !== null ? c.voteCount : "Hidden"}
-                                  </td>
-                                  <td style={{ textAlign: "right" }}>
-                                    {canWrite &&
-                                      resultsData.session.status === "COMPLETED" &&
-                                      !resultsData.votesHidden &&
-                                      !scope.winner &&
-                                      scope.status === "READY" &&
-                                      c.rank === 1 && (
-                                        <button
-                                          type="button"
-                                          className="cc-secondary"
-                                          style={{ minHeight: 32, padding: "0 12px", fontSize: 12 }}
-                                          disabled={confirmingScopeId !== ""}
-                                          onClick={() =>
-                                            void handleConfirmWinner(
-                                              resultsData.session.id,
-                                              scope.id,
-                                              c.contestantId,
-                                            )
-                                          }
-                                        >
-                                          {confirmingScopeId === scope.id
-                                            ? "Confirming…"
-                                            : "Confirm Winner"}
-                                        </button>
-                                      )}
-                                    {isSuperAdmin &&
-                                      resultsData.session.status === "COMPLETED" &&
-                                      !resultsData.votesHidden &&
-                                      !scope.winner &&
-                                      scope.status === "TIED" &&
-                                      c.isTopTied && (
-                                        <button
-                                          type="button"
-                                          className="cc-primary"
-                                          style={{ minHeight: 32, padding: "0 12px", fontSize: 12 }}
-                                          onClick={() => {
-                                            setOverrideTarget({
-                                              sessionId: resultsData.session.id,
-                                              scopeId: scope.id,
-                                              contestantId: c.contestantId,
-                                              candidateName: c.name,
-                                            });
-                                            setOverrideReason("");
-                                          }}
-                                        >
-                                          Resolve Tie
-                                        </button>
-                                      )}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </DataTable>
-                          <TablePagination
-                            page={pagedScope.page}
-                            total={pagedScope.total}
-                            onPageChange={(nextPage) =>
-                              setScopePages((prev) => ({ ...prev, [scope.id]: nextPage }))
-                            }
-                            label="Scope candidates pagination"
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            )}
-          </div>
-
-          {/* Slide-Over Drawer: Event Editor | Major Editor */}
-          {canWrite && drawerOpen && (
-            <FormDrawer
-              title={
-                editorTab === "event"
-                  ? selectedEventId
-                    ? "Edit Event"
-                    : "Create Event"
-                  : editingMajorId
-                    ? "Edit Major"
-                    : "Add Major"
-              }
-              onClose={closeEditorDrawer}
-            >
-              <div className="st-side-panel st-drawer-form em-drawer-editor">
-                <div className="em-tabs" role="tablist" aria-label="Editor tabs">
-                  <button
-                    type="button"
-                    role="tab"
-                    className="em-tab-btn"
-                    aria-selected={editorTab === "event"}
-                    onClick={() => {
-                      setEditorTab("event");
-                      setEditorError("");
-                    }}
-                  >
-                    Event Editor
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    className="em-tab-btn"
-                    aria-selected={editorTab === "major"}
-                    onClick={() => {
-                      setEditorTab("major");
-                      setEditorError("");
-                    }}
-                  >
-                    Major Editor
-                  </button>
-                </div>
-
-                {editorError && <ErrorState>{editorError}</ErrorState>}
-
-                {editorTab === "event" ? (
-                  <>
-                    {selectedEventIsImmutable && (
-                      <p className="em-inline-note">
-                        This event is <strong>{selectedEvent?.status}</strong> and can no longer be
-                        edited.
-                      </p>
-                    )}
-
-                    <form className="em-form" onSubmit={(e) => void handleSaveEvent(e)}>
-                      <label>
-                        Event Type
-                        <select
-                          value={mode}
-                          disabled={selectedEventModeLocked || selectedEventIsImmutable}
-                          onChange={(e) => {
-                            const next = e.currentTarget.value as ElectionMode;
-                            setMode(next);
-                            setEditorError("");
-                            if (next === "WHOLE" && wholeRows.length === 0) {
-                              setWholeRows([makeWholeRow(activeMajors[0]?.id ?? "")]);
-                            }
-                          }}
-                        >
-                          <option value="BY_MAJOR">Major King &amp; Queen (CSV)</option>
-                          <option value="WHOLE">The Whole King &amp; Queen (Text Box)</option>
-                        </select>
-                      </label>
-
-                      <label>
-                        Event Title
-                        <input
-                          ref={titleInputRef}
-                          type="text"
-                          required
-                          maxLength={255}
-                          disabled={selectedEventIsImmutable}
-                          placeholder="Major King & Queen"
-                          value={title}
-                          onChange={(e) => setTitle(e.currentTarget.value)}
-                        />
-                      </label>
-
-                      {mode === "BY_MAJOR" ? (
-                        <div className="em-csv-box">
-                          <label>
-                            Target Major Category
-                            <select
-                              value={targetMajorId}
-                              disabled={selectedEventRosterLocked || csvBusy || activeMajors.length === 0}
-                              onChange={(e) => {
-                                setTargetMajorId(e.currentTarget.value);
-                                setEditorError("");
-                              }}
-                            >
-                              {activeMajors.length === 0 ? (
-                                <option value="">No active majors</option>
-                              ) : (
-                                activeMajors.map((m) => (
-                                  <option key={m.id} value={m.id}>
-                                    {m.code} — {m.name}
-                                  </option>
-                                ))
-                              )}
-                            </select>
-                          </label>
-
-                          <label
-                            className={`em-upload-zone${selectedEventRosterLocked || csvBusy || !targetMajorId ? " is-disabled" : ""}`}
-                          >
-                            <input
-                              key={csvInputKey}
-                              type="file"
-                              accept=".csv,text/csv"
-                              disabled={selectedEventRosterLocked || csvBusy || !targetMajorId}
-                              onChange={(e) => void handleCsvFileSelected(e.currentTarget.files?.[0])}
-                            />
-                            <IconUpload width={20} height={20} />
-                            <strong>
-                              {csvBusy ? "Validating CSV…" : "Upload Category CSV File"}
-                            </strong>
-                            {selectedMajorCsv ? (
-                              <small className={selectedMajorCsv.meetsMinimum ? "is-ok" : "is-err"}>
-                                {selectedMajorCsv.filename ?? `${selectedMajorCsv.majorCode}.csv`} •{" "}
-                                {selectedMajorCsv.boyCount} Boys, {selectedMajorCsv.girlCount} Girls
-                                {selectedMajorCsv.meetsMinimum
-                                  ? ""
-                                  : ` (min. ${MIN_PER_GENDER} each)`}
-                              </small>
-                            ) : (
-                              <small>
-                                Columns: Serial No., Roll No., Name, Gender (min. {MIN_PER_GENDER}{" "}
-                                Boys &amp; {MIN_PER_GENDER} Girls)
-                              </small>
-                            )}
-                          </label>
-
-                          {currentMajorCsvMap.size > 0 && (
-                            <div className="em-chip-list" aria-label="Uploaded major CSV pools">
-                              {[...currentMajorCsvMap.values()].map((item) => (
-                                <button
-                                  key={item.majorId}
-                                  type="button"
-                                  className={`em-major-chip ${item.meetsMinimum ? "is-ok" : "is-err"}${item.majorId === targetMajorId ? " is-active" : ""}`}
-                                  onClick={() => setTargetMajorId(item.majorId)}
-                                >
-                                  {item.majorCode}: {item.boyCount}B/{item.girlCount}G
-                                  {item.staged ? " *" : ""}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-
-                          {selectedEventRosterLocked && (
-                            <small style={{ color: "#ba1a1a", fontSize: 11.5 }}>
-                              CSV uploads are locked after an event leaves DRAFT or has
-                              READY/active/completed sessions.
-                            </small>
-                          )}
-                          {selectedEvent && (
-                            <button
-                              type="button"
-                              className="em-link-btn"
-                              onClick={() => void openRoster(selectedEvent)}
-                            >
-                              View uploaded roster ({selectedEvent.candidateCount})
-                            </button>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="em-csv-box">
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                            <button
-                              type="button"
-                              className="cc-secondary"
-                              style={{ minHeight: 32, padding: "0 10px", fontSize: 12 }}
-                              disabled={selectedEventRosterLocked || wholeRowsLoading}
-                              onClick={addWholeRow}
-                            >
-                              + Add Major
-                            </button>
-                            <button
-                              type="button"
-                              className="cc-secondary"
-                              style={{ minHeight: 32, padding: "0 10px", fontSize: 12 }}
-                              disabled={selectedEventRosterLocked || wholeRowsLoading}
-                              onClick={loadWholeFromMajorCategories}
-                            >
-                              Load from Majors
-                            </button>
-                          </div>
-
-                          {wholeRowsLoading ? (
-                            <small style={{ color: "#5f6e84" }}>Loading existing entries…</small>
-                          ) : (
-                            wholeRows.map((row, idx) => (
-                              <div key={row.key} className="em-whole-row">
-                                <div
-                                  style={{
-                                    display: "flex",
-                                    justifyContent: "space-between",
-                                    alignItems: "center",
-                                  }}
-                                >
-                                  <span style={{ fontSize: 12, fontWeight: 700 }}>
-                                    Major #{idx + 1}
-                                  </span>
-                                  {wholeRows.length > 1 && !selectedEventRosterLocked && (
-                                    <button
-                                      type="button"
-                                      className="st-icon-btn is-danger"
-                                      style={{ width: 26, height: 26 }}
-                                      aria-label={`Remove major row ${idx + 1}`}
-                                      onClick={() => removeWholeRow(row.key)}
-                                    >
-                                      <IconDelete width={14} height={14} />
-                                    </button>
-                                  )}
-                                </div>
-                                <select
-                                  aria-label={`Major for row ${idx + 1}`}
-                                  required
-                                  disabled={selectedEventRosterLocked}
-                                  value={row.majorId}
-                                  onChange={(e) =>
-                                    updateWholeRow(row.key, { majorId: e.currentTarget.value })
-                                  }
-                                >
-                                  <option value="">Select major…</option>
-                                  {activeMajors.map((m) => (
-                                    <option
-                                      key={m.id}
-                                      value={m.id}
-                                      disabled={wholeRows.some(
-                                        (o) => o.key !== row.key && o.majorId === m.id,
-                                      )}
-                                    >
-                                      {m.code} — {m.name}
-                                    </option>
-                                  ))}
-                                </select>
-                                <div className="em-pair-grid">
-                                  <input
-                                    required
-                                    maxLength={255}
-                                    placeholder="King name"
-                                    disabled={selectedEventRosterLocked}
-                                    value={row.kingName}
-                                    onChange={(e) =>
-                                      updateWholeRow(row.key, { kingName: e.currentTarget.value })
-                                    }
-                                  />
-                                  <input
-                                    required
-                                    maxLength={20}
-                                    placeholder="#No"
-                                    className="cc-tabular"
-                                    disabled={selectedEventRosterLocked}
-                                    value={row.kingBib}
-                                    onChange={(e) =>
-                                      updateWholeRow(row.key, { kingBib: e.currentTarget.value })
-                                    }
-                                  />
-                                </div>
-                                <div className="em-pair-grid">
-                                  <input
-                                    required
-                                    maxLength={255}
-                                    placeholder="Queen name"
-                                    disabled={selectedEventRosterLocked}
-                                    value={row.queenName}
-                                    onChange={(e) =>
-                                      updateWholeRow(row.key, { queenName: e.currentTarget.value })
-                                    }
-                                  />
-                                  <input
-                                    required
-                                    maxLength={20}
-                                    placeholder="#No"
-                                    className="cc-tabular"
-                                    disabled={selectedEventRosterLocked}
-                                    value={row.queenBib}
-                                    onChange={(e) =>
-                                      updateWholeRow(row.key, { queenBib: e.currentTarget.value })
-                                    }
-                                  />
-                                </div>
-                              </div>
-                            ))
-                          )}
-                        </div>
-                      )}
-
-                      <label>
-                        Event Detail
-                        <textarea
-                          rows={3}
-                          maxLength={10_000}
-                          disabled={selectedEventIsImmutable}
-                          placeholder="Departmental King & Queen voting from CSV candidate pools (at least 15 boys & 15 girls per major)."
-                          value={description}
-                          onChange={(e) => setDescription(e.currentTarget.value)}
-                        />
-                      </label>
-
-                      <div style={{ display: "grid", gap: 6 }}>
-                        <span style={{ fontSize: 12.5, fontWeight: 600 }}>Session Timer</span>
-                        <div className="st-grid-2">
-                          <label>
-                            <span className="st-sub-label">Hours</span>
-                            <input
-                              className="cc-tabular"
-                              type="number"
-                              min={0}
-                              max={12}
-                              disabled={selectedEventIsImmutable}
-                              value={hours}
-                              onChange={(e) => setHours(e.currentTarget.value)}
-                            />
-                          </label>
-                          <label>
-                            <span className="st-sub-label">Minutes</span>
-                            <input
-                              className="cc-tabular"
-                              type="number"
-                              min={0}
-                              max={59}
-                              disabled={selectedEventIsImmutable}
-                              value={minutes}
-                              onChange={(e) => setMinutes(e.currentTarget.value)}
-                            />
-                          </label>
-                        </div>
-                      </div>
-
-                      <div className="st-grid-2">
-                        <button
-                          type="button"
-                          className="cc-secondary"
-                          disabled={savingEvent}
-                          onClick={closeEditorDrawer}
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="submit"
-                          className="cc-primary"
-                          disabled={savingEvent || csvBusy || wholeRowsLoading || selectedEventIsImmutable}
-                        >
-                          {savingEvent ? "Saving…" : "Save Event"}
-                        </button>
-                      </div>
-                    </form>
-                  </>
-                ) : (
-                  <form className="em-form" onSubmit={(e) => void handleSaveMajor(e)}>
-                    <label>
-                      Major Name
-                      <input
-                        required
-                        maxLength={255}
-                        placeholder="Computer Engineering & IT"
-                        value={majorName}
-                        onChange={(e) => setMajorName(e.currentTarget.value)}
-                      />
-                    </label>
-
-                    <label>
-                      Short Code
-                      <input
-                        required
-                        maxLength={50}
-                        placeholder="CEIT"
-                        value={majorCode}
-                        onChange={(e) => setMajorCode(e.currentTarget.value.toUpperCase())}
-                      />
-                    </label>
-
-                    <label>
-                      Badge Tag Style
-                      <select
-                        value={majorBadgeStyle}
-                        onChange={(e) => setMajorBadgeStyle(e.currentTarget.value as MajorBadgeStyle)}
-                      >
-                        <option value="gold">Champagne Gold</option>
-                        <option value="navy">Midnight Navy</option>
-                        <option value="emerald">Emerald Active</option>
-                      </select>
-                    </label>
-
-                    <div style={{ display: "grid", gap: 6 }}>
-                      <span style={{ fontSize: 12.5, fontWeight: 600 }}>
-                        King Candidate{" "}
-                        <small style={{ fontWeight: 400, color: "#5f6e84" }}>(Whole default)</small>
-                      </span>
-                      <div className="em-pair-grid">
-                        <input
-                          maxLength={255}
-                          placeholder="Htet Aung"
-                          value={majorKingName}
-                          onChange={(e) => setMajorKingName(e.currentTarget.value)}
-                        />
-                        <input
-                          className="cc-tabular"
-                          maxLength={20}
-                          placeholder="#12"
-                          value={majorKingBib}
-                          onChange={(e) => setMajorKingBib(e.currentTarget.value)}
-                        />
-                      </div>
-                    </div>
-
-                    <div style={{ display: "grid", gap: 6 }}>
-                      <span style={{ fontSize: 12.5, fontWeight: 600 }}>
-                        Queen Candidate{" "}
-                        <small style={{ fontWeight: 400, color: "#5f6e84" }}>(Whole default)</small>
-                      </span>
-                      <div className="em-pair-grid">
-                        <input
-                          maxLength={255}
-                          placeholder="Hsu Myat"
-                          value={majorQueenName}
-                          onChange={(e) => setMajorQueenName(e.currentTarget.value)}
-                        />
-                        <input
-                          className="cc-tabular"
-                          maxLength={20}
-                          placeholder="#19"
-                          value={majorQueenBib}
-                          onChange={(e) => setMajorQueenBib(e.currentTarget.value)}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="st-grid-2">
-                      <button
-                        type="button"
-                        className="cc-secondary"
-                        disabled={savingMajor}
-                        onClick={closeEditorDrawer}
-                      >
-                        Cancel
-                      </button>
-                      <button type="submit" className="cc-primary" disabled={savingMajor}>
-                        {savingMajor ? "Saving…" : "Save Major"}
-                      </button>
-                    </div>
-                  </form>
-                )}
-              </div>
-            </FormDrawer>
           )}
         </div>
       )}
 
-      {/* Create Session Drawer */}
-      {canWrite && newSessionEventId && (
+      {/* Single Clean Event Drawer */}
+      {canWrite && drawerOpen && (
         <FormDrawer
-          title="Create Voting Session"
-          onClose={() => {
-            if (!creatingSessionRef.current) {
-              setNewSessionEventId("");
-              setSessionFormError("");
-            }
-          }}
+          title={selectedEventId ? "Edit Event" : "Create Event"}
+          onClose={closeDrawer}
         >
-          <div className="st-drawer-body">
-            {sessionFormError && <ErrorState>{sessionFormError}</ErrorState>}
-            <form onSubmit={(e) => void handleCreateSession(e)} style={{ display: "grid", gap: 14 }}>
-              <label style={{ display: "grid", gap: 6, fontSize: 13, fontWeight: 600 }}>
-                Session Name
-                <input
-                  required
-                  minLength={1}
-                  maxLength={255}
-                  disabled={creatingSession}
-                  value={newSessionName}
+          <div className="st-side-panel st-drawer-form em-drawer-editor">
+            {editorError && <ErrorState>{editorError}</ErrorState>}
+
+            <form className="em-form" onSubmit={(e) => void handleSaveEvent(e)}>
+              <label>
+                Event Type
+                <select
+                  value={mode}
+                  disabled={selectedEventModeLocked || selectedEventIsImmutable}
                   onChange={(e) => {
-                    setNewSessionName(e.currentTarget.value);
-                    if (sessionFormError) setSessionFormError("");
+                    const next = e.currentTarget.value as ElectionMode;
+                    setMode(next);
+                    setEditorError("");
+                    if (next === "WHOLE" && wholeRows.length === 0) {
+                      setWholeRows([makeWholeRow(activeMajors[0]?.id ?? "")]);
+                    }
                   }}
+                >
+                  <option value="BY_MAJOR">Major King &amp; Queen (CSV)</option>
+                  <option value="WHOLE">The Whole King &amp; Queen (Per Major)</option>
+                </select>
+              </label>
+
+              <label>
+                Event Name
+                <input
+                  ref={titleInputRef}
+                  type="text"
+                  required
+                  maxLength={255}
+                  disabled={selectedEventIsImmutable}
+                  placeholder="e.g. Major King & Queen 2026"
+                  value={title}
+                  onChange={(e) => setTitle(e.currentTarget.value)}
                 />
               </label>
+
+              {mode === "BY_MAJOR" ? (
+                <div className="em-csv-box">
+                  <label
+                    className={`em-upload-zone${selectedEventRosterLocked || csvBusy ? " is-disabled" : ""}`}
+                  >
+                    <input
+                      key={csvInputKey}
+                      type="file"
+                      accept=".csv,text/csv"
+                      disabled={selectedEventRosterLocked || csvBusy}
+                      onChange={(e) => void handleCsvFileSelected(e.currentTarget.files?.[0])}
+                    />
+                    <IconUpload width={20} height={20} />
+                    <strong>
+                      {csvBusy ? "Reading CSV…" : "Upload Candidates CSV"}
+                    </strong>
+                    {latestStagedCsv ? (
+                      <small className="is-ok">
+                        {latestStagedCsv.filename} • {latestStagedCsv.boyCount} Boys,{" "}
+                        {latestStagedCsv.girlCount} Girls
+                      </small>
+                    ) : (
+                      <small>Columns: Serial No., Roll No., Name, Gender</small>
+                    )}
+                  </label>
+
+                  {currentMajorCsvMap.size > 0 && (
+                    <div className="em-chip-list" aria-label="Uploaded major pools">
+                      {[...currentMajorCsvMap.values()].map((item) => (
+                        <span key={item.majorId} className="em-major-chip is-ok">
+                          {item.majorCode}: {item.boyCount}B/{item.girlCount}G
+                          {item.staged ? " *" : ""}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {selectedEventRosterLocked && (
+                    <p className="em-field-hint">
+                      Candidates are locked because voting has already started for this event.
+                    </p>
+                  )}
+                  {selectedEvent && (
+                    <button
+                      type="button"
+                      className="em-link-btn"
+                      onClick={() => void openRoster(selectedEvent)}
+                    >
+                      View candidates ({selectedEvent.candidateCount})
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="em-csv-box">
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="em-btn-sm"
+                      disabled={selectedEventRosterLocked || wholeRowsLoading}
+                      onClick={addWholeRow}
+                    >
+                      + Add Major
+                    </button>
+                    <button
+                      type="button"
+                      className="em-btn-sm"
+                      disabled={selectedEventRosterLocked || wholeRowsLoading}
+                      onClick={loadWholeFromMajors}
+                    >
+                      Load from Majors
+                    </button>
+                  </div>
+
+                  {wholeRowsLoading ? (
+                    <small style={{ color: "#5f6e84" }}>Loading candidates…</small>
+                  ) : (
+                    wholeRows.map((row, idx) => (
+                      <div key={row.key} className="em-whole-row">
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                          }}
+                        >
+                          <span style={{ fontSize: 12, fontWeight: 700 }}>Major #{idx + 1}</span>
+                          {wholeRows.length > 1 && !selectedEventRosterLocked && (
+                            <button
+                              type="button"
+                              className="st-icon-btn is-danger"
+                              style={{ width: 26, height: 26 }}
+                              aria-label={`Remove major row ${idx + 1}`}
+                              onClick={() => removeWholeRow(row.key)}
+                            >
+                              <IconDelete width={14} height={14} />
+                            </button>
+                          )}
+                        </div>
+                        <select
+                          aria-label={`Major for row ${idx + 1}`}
+                          required
+                          disabled={selectedEventRosterLocked}
+                          value={row.majorId}
+                          onChange={(e) =>
+                            updateWholeRow(row.key, { majorId: e.currentTarget.value })
+                          }
+                        >
+                          <option value="">Select major…</option>
+                          {activeMajors.map((m) => (
+                            <option
+                              key={m.id}
+                              value={m.id}
+                              disabled={wholeRows.some(
+                                (o) => o.key !== row.key && o.majorId === m.id,
+                              )}
+                            >
+                              {m.code} — {m.name}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="em-pair-grid">
+                          <input
+                            required
+                            maxLength={255}
+                            placeholder="King name"
+                            disabled={selectedEventRosterLocked}
+                            value={row.kingName}
+                            onChange={(e) =>
+                              updateWholeRow(row.key, { kingName: e.currentTarget.value })
+                            }
+                          />
+                          <input
+                            required
+                            maxLength={20}
+                            placeholder="#No"
+                            className="cc-tabular"
+                            disabled={selectedEventRosterLocked}
+                            value={row.kingBib}
+                            onChange={(e) =>
+                              updateWholeRow(row.key, { kingBib: e.currentTarget.value })
+                            }
+                          />
+                        </div>
+                        <div className="em-pair-grid">
+                          <input
+                            required
+                            maxLength={255}
+                            placeholder="Queen name"
+                            disabled={selectedEventRosterLocked}
+                            value={row.queenName}
+                            onChange={(e) =>
+                              updateWholeRow(row.key, { queenName: e.currentTarget.value })
+                            }
+                          />
+                          <input
+                            required
+                            maxLength={20}
+                            placeholder="#No"
+                            className="cc-tabular"
+                            disabled={selectedEventRosterLocked}
+                            value={row.queenBib}
+                            onChange={(e) =>
+                              updateWholeRow(row.key, { queenBib: e.currentTarget.value })
+                            }
+                          />
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              <div style={{ display: "grid", gap: 6 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>Voting Duration</span>
+                <div className="st-grid-2">
+                  <label>
+                    <span className="st-sub-label">Hours</span>
+                    <input
+                      className="cc-tabular"
+                      type="number"
+                      min={0}
+                      max={12}
+                      disabled={
+                        selectedEventIsImmutable ||
+                        selectedPrimary?.status === "RUNNING" ||
+                        selectedPrimary?.status === "PAUSED"
+                      }
+                      value={hours}
+                      onChange={(e) => setHours(e.currentTarget.value)}
+                    />
+                  </label>
+                  <label>
+                    <span className="st-sub-label">Minutes</span>
+                    <input
+                      className="cc-tabular"
+                      type="number"
+                      min={0}
+                      max={59}
+                      disabled={
+                        selectedEventIsImmutable ||
+                        selectedPrimary?.status === "RUNNING" ||
+                        selectedPrimary?.status === "PAUSED"
+                      }
+                      value={minutes}
+                      onChange={(e) => setMinutes(e.currentTarget.value)}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <label>
+                <span>
+                  Notes{" "}
+                  <small style={{ fontWeight: 400, color: "#5f6e84" }}>(optional)</small>
+                </span>
+                <textarea
+                  rows={2}
+                  maxLength={10_000}
+                  disabled={selectedEventIsImmutable}
+                  placeholder="Short description for organizers."
+                  value={description}
+                  onChange={(e) => setDescription(e.currentTarget.value)}
+                />
+              </label>
+
               <div className="st-grid-2">
                 <button
-                  className="cc-secondary"
                   type="button"
-                  disabled={creatingSession}
-                  onClick={() => {
-                    setNewSessionEventId("");
-                    setSessionFormError("");
-                  }}
+                  className="cc-secondary"
+                  disabled={savingEvent}
+                  onClick={closeDrawer}
                 >
                   Cancel
                 </button>
-                <button className="cc-primary" type="submit" disabled={creatingSession}>
-                  {creatingSession ? "Creating…" : "Create"}
+                <button
+                  type="submit"
+                  className="cc-primary"
+                  disabled={savingEvent || csvBusy || wholeRowsLoading || selectedEventIsImmutable}
+                >
+                  {savingEvent
+                    ? "Saving…"
+                    : selectedEventId
+                      ? "Save Changes"
+                      : "Create Event"}
                 </button>
               </div>
             </form>
@@ -2045,15 +1713,15 @@ function UnifiedElectionContent({
       {/* Roster Drawer */}
       {rosterEvent && (
         <FormDrawer
-          title={`Candidate Roster — ${rosterEvent.name}`}
+          title={`Candidates — ${rosterEvent.name}`}
           onClose={() => setRosterEvent(null)}
         >
           <div className="st-drawer-body">
             <div style={{ display: "grid", gap: 8, maxHeight: 420, overflowY: "auto" }}>
               {rosterLoading ? (
-                <LoadingState>Loading roster…</LoadingState>
+                <LoadingState>Loading candidates…</LoadingState>
               ) : rosterCandidates.length === 0 ? (
-                <EmptyState>No candidates configured yet.</EmptyState>
+                <EmptyState>No candidates uploaded yet.</EmptyState>
               ) : (
                 rosterCandidates.map((c) => (
                   <div
@@ -2089,61 +1757,49 @@ function UnifiedElectionContent({
       )}
 
       {/* Confirm Dialogs */}
+      {canWrite && endEventTarget && (
+        <ConfirmDialog
+          title="End voting"
+          onCancel={() => setEndEventTarget(null)}
+          onConfirm={() => {
+            const target = endEventTarget;
+            setEndEventTarget(null);
+            void handleTransitionEvent(target.ev, target.sessionId, "complete");
+          }}
+        >
+          End voting for <strong>{endEventTarget.ev.name}</strong>? Voters will no longer be able to
+          submit ballots.
+        </ConfirmDialog>
+      )}
+
+      {isSuperAdmin && resetTarget && (
+        <ConfirmDialog
+          title="Start new voting round"
+          onCancel={() => setResetTarget(null)}
+          onConfirm={() => void handleStartNewRound()}
+        >
+          Archive the previous votes for <strong>{resetTarget.ev.name}</strong> and prepare a fresh
+          round ready to start? Past votes remain saved in session history.
+        </ConfirmDialog>
+      )}
+
       {canWrite && deleteEventTarget && (
         <ConfirmDialog
           title="Delete voting event"
           onCancel={() => setDeleteEventTarget(null)}
           onConfirm={() => void handleDeleteEvent()}
         >
-          Delete <strong>{deleteEventTarget.name}</strong>? Events with active sessions, locks, or
-          recorded ballots cannot be deleted.
+          Permanently delete <strong>{deleteEventTarget.name}</strong>?
         </ConfirmDialog>
       )}
 
-      {canWrite && deactivateMajorTarget && (
+      {canWrite && deleteSessionTarget && (
         <ConfirmDialog
-          title="Deactivate major"
-          onCancel={() => setDeactivateMajorTarget(null)}
-          onConfirm={() => void handleToggleMajorActive(deactivateMajorTarget)}
+          title="Delete past session"
+          onCancel={() => setDeleteSessionTarget(null)}
+          onConfirm={() => void handleDeleteSession()}
         >
-          Deactivate <strong>{deactivateMajorTarget.name}</strong>? Students will no longer be able
-          to select it during registration.
-        </ConfirmDialog>
-      )}
-
-      {canWrite && deleteMajorTarget && (
-        <ConfirmDialog
-          title="Delete major"
-          onCancel={() => setDeleteMajorTarget(null)}
-          onConfirm={() => void handleDeleteMajor()}
-        >
-          Permanently delete <strong>{deleteMajorTarget.name}</strong>? Majors referenced by
-          voters, candidates, events, or ballots cannot be deleted (deactivate instead).
-        </ConfirmDialog>
-      )}
-
-      {canWrite && cancelSessionTarget && (
-        <ConfirmDialog
-          title="Cancel voting session"
-          onCancel={() => setCancelSessionTarget(null)}
-          onConfirm={() => {
-            const targetId = cancelSessionTarget.id;
-            setCancelSessionTarget(null);
-            void actSession(targetId, "cancel");
-          }}
-        >
-          Cancel <strong>{cancelSessionTarget.name}</strong>? This releases any active mode lock.
-        </ConfirmDialog>
-      )}
-
-      {isSuperAdmin && resetTarget && (
-        <ConfirmDialog
-          title="Archive & Reset Votes"
-          onCancel={() => setResetTarget(null)}
-          onConfirm={() => void handleArchiveReset()}
-        >
-          Archive <strong>{resetTarget.name}</strong> (historical ballots remain preserved) and
-          create a fresh DRAFT session named <strong>{resetName}</strong>?
+          Remove unused session <strong>{deleteSessionTarget.name}</strong> from history?
         </ConfirmDialog>
       )}
 
@@ -2166,7 +1822,7 @@ function UnifiedElectionContent({
                   disabled={overriding}
                   value={overrideReason}
                   onChange={(e) => setOverrideReason(e.currentTarget.value)}
-                  placeholder="Cite committee resolution or tie-break policy decision…"
+                  placeholder="Cite committee decision…"
                 />
               </label>
               <div className="st-grid-2">
@@ -2183,7 +1839,7 @@ function UnifiedElectionContent({
                   type="submit"
                   disabled={overriding || overrideReason.trim().length < 10}
                 >
-                  {overriding ? "Confirming…" : "Confirm Resolution"}
+                  {overriding ? "Saving…" : "Confirm Resolution"}
                 </button>
               </div>
             </form>

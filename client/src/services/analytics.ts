@@ -1,5 +1,5 @@
 import { config } from "../lib/config";
-import { getAccessToken } from "./auth";
+import { authorizedFetch, getAccessToken } from "./auth";
 import type {
   AnalyticsExportFormat,
   AnalyticsFilters,
@@ -20,10 +20,8 @@ function buildQuery(filters: AnalyticsFilters, extra?: Record<string, string>): 
   return query;
 }
 
-function getAuthHeader(): HeadersInit {
-  const token = getAccessToken();
-  if (!token) throw new Error("Sign in with an administrator account to continue");
-  return { Authorization: `Bearer ${token}` };
+function requireAuth(): void {
+  if (!getAccessToken()) throw new Error("Sign in with an administrator account to continue");
 }
 
 function filenameFromHeader(header: string | null, fallback: string): string {
@@ -44,13 +42,10 @@ function triggerDownload(blob: Blob, filename: string): void {
 }
 
 export async function getAnalyticsOverview(filters: AnalyticsFilters = {}): Promise<AnalyticsReport> {
+  requireAuth();
   const query = buildQuery(filters).toString();
-  const response = await fetch(
+  const response = await authorizedFetch(
     `${config.apiBaseUrl}/admin/analytics/overview${query ? `?${query}` : ""}`,
-    {
-      credentials: "include",
-      headers: getAuthHeader(),
-    },
   );
   const body: unknown = await response.json().catch(() => undefined);
   if (!response.ok) {
@@ -75,11 +70,9 @@ export async function downloadAnalyticsCsv(
   filters: AnalyticsFilters,
   format: AnalyticsExportFormat,
 ): Promise<string> {
+  requireAuth();
   const query = buildQuery(filters, { format }).toString();
-  const response = await fetch(`${config.apiBaseUrl}/admin/exports/results.csv?${query}`, {
-    credentials: "include",
-    headers: getAuthHeader(),
-  });
+  const response = await authorizedFetch(`${config.apiBaseUrl}/admin/exports/results.csv?${query}`);
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => undefined);
     const message =
@@ -98,13 +91,10 @@ export async function downloadAnalyticsCsv(
 }
 
 export async function downloadAnalyticsPdf(filters: AnalyticsFilters): Promise<string> {
+  requireAuth();
   const query = buildQuery(filters).toString();
-  const response = await fetch(
+  const response = await authorizedFetch(
     `${config.apiBaseUrl}/admin/exports/results.pdf${query ? `?${query}` : ""}`,
-    {
-      credentials: "include",
-      headers: getAuthHeader(),
-    },
   );
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => undefined);

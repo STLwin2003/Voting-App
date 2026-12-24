@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
+import { MotionConfig } from "framer-motion";
+import { Provider } from "react-redux";
 import { RouterProvider } from "react-router";
 import { router } from "./app/router";
+import { initRealtimeSync } from "./realtime/socket";
 import { restoreAuthSession } from "./services/auth";
+import { store } from "./store/store";
 
 function App() {
   const [ready, setReady] = useState(false);
@@ -9,6 +13,7 @@ function App() {
   useEffect(() => {
     let active = true;
     void restoreAuthSession().finally(() => {
+      initRealtimeSync();
       if (active) setReady(true);
     });
     return () => {
@@ -33,7 +38,13 @@ function App() {
     );
   }
 
-  return <RouterProvider router={router} />;
+  return (
+    <Provider store={store}>
+      <MotionConfig reducedMotion="user">
+        <RouterProvider router={router} />
+      </MotionConfig>
+    </Provider>
+  );
 }
 
 export default App;

@@ -1,5 +1,5 @@
 import { config } from "../lib/config";
-import { getAccessToken } from "./auth";
+import { authorizedFetch, getAccessToken } from "./auth";
 
 export type ElectionMode = "WHOLE" | "BY_MAJOR";
 export type ContestantCategory = "KING" | "QUEEN";
@@ -36,24 +36,46 @@ export interface MajorCsvStat {
   meetsMinimum: boolean;
 }
 
+export interface EventPrimarySession {
+  id: string;
+  name: string;
+  status: string;
+  durationSeconds: number;
+  deadlineAt: string | null;
+  remainingMs: number | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  votesCast: number;
+}
+
+export interface EventOtpStats {
+  totalGenerated: number;
+  totalUsed: number;
+  totalRemaining: number;
+}
+
 export interface UnifiedEvent {
   id: string;
   name: string;
   description: string | null;
   status: string;
   electionMode: ElectionMode;
-  sessionInputType?: "MANUAL_NUMBER" | "MAJOR_SELECTION" | "CANDIDATE_LIST";
+  sessionInputType?: "MAJOR_SELECTION" | "CANDIDATE_LIST";
   kingMinBib: number | null;
   kingMaxBib: number | null;
   queenMinBib: number | null;
   queenMaxBib: number | null;
   defaultDurationSeconds: number;
+  startDate?: string | null;
+  endDate?: string | null;
+  otpStats?: EventOtpStats;
   candidateCount: number;
   kingCandidateCount?: number;
   queenCandidateCount?: number;
   majorCount?: number;
   majorCsvStats?: MajorCsvStat[];
   sessionCount?: number;
+  primarySession?: EventPrimarySession | null;
   hasCsvImport?: boolean;
   hasWholeMajors?: boolean;
   votesCast?: number;
@@ -73,6 +95,7 @@ export interface UnifiedSession {
   startedAt: string | null;
   completedAt: string | null;
   archivedFromSessionId: string | null;
+  votesCast?: number;
 }
 
 export interface UnifiedCandidate {
@@ -98,11 +121,16 @@ export interface MajorEventPreviewRow {
   errors: string[];
 }
 
-export interface MajorEventCsvPreview {
-  batchId: string;
+export interface MajorCategoryStatSummary {
   majorId: string;
   majorCode: string;
   majorName: string;
+  boyCount: number;
+  girlCount: number;
+}
+
+export interface MajorEventCsvPreview {
+  batchId: string;
   filename: string;
   totalRows: number;
   validRows: number;
@@ -110,8 +138,7 @@ export interface MajorEventCsvPreview {
   duplicateRows: number;
   boyCount: number;
   girlCount: number;
-  minimumPerGender: number;
-  meetsMinimum: boolean;
+  majorStats: MajorCategoryStatSummary[];
   rows: MajorEventPreviewRow[];
 }
 
@@ -121,7 +148,9 @@ export interface VoterUnifiedSession {
   eventName: string;
   name: string;
   electionMode: ElectionMode;
+  sessionInputType?: "MAJOR_SELECTION" | "CANDIDATE_LIST";
   deadlineAt: string | null;
+  submitted?: boolean;
 }
 
 export interface UnifiedResultScope {
@@ -168,13 +197,10 @@ export interface UnifiedResultsResponse {
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
-  const token = getAccessToken();
-  if (!token) throw new Error("Sign in to continue");
-  const response = await fetch(`${config.apiBaseUrl}/unified${path}`, {
+  if (!getAccessToken()) throw new Error("Sign in to continue");
+  const response = await authorizedFetch(`${config.apiBaseUrl}/unified${path}`, {
     ...init,
-    credentials: "include",
     headers: {
-      Authorization: `Bearer ${token}`,
       ...(init.body ? { "Content-Type": "application/json" } : {}),
       ...init.headers,
     },
@@ -201,12 +227,14 @@ export const unifiedElectionApi = {
     name: string;
     description: string | null;
     electionMode: ElectionMode;
-    sessionInputType?: "MANUAL_NUMBER" | "MAJOR_SELECTION" | "CANDIDATE_LIST";
+    sessionInputType?: "MAJOR_SELECTION" | "CANDIDATE_LIST";
     kingMinBib?: number | null;
     kingMaxBib?: number | null;
     queenMinBib?: number | null;
     queenMaxBib?: number | null;
     defaultDurationSeconds: number;
+    startDate?: string | null;
+    endDate?: string | null;
     majorImportBatchIds?: string[];
     wholeMajorEntries?: WholeMajorEntry[];
   }) {
@@ -223,6 +251,8 @@ export const unifiedElectionApi = {
       queenMinBib?: number | null;
       queenMaxBib?: number | null;
       defaultDurationSeconds?: number;
+      startDate?: string | null;
+      endDate?: string | null;
       status?: string;
       majorImportBatchIds?: string[];
       wholeMajorEntries?: WholeMajorEntry[];
@@ -230,19 +260,22 @@ export const unifiedElectionApi = {
   ) {
     return (await request(`/events/${encodeURIComponent(eventId)}`, { method: "PATCH", body: JSON.stringify(input) })).event;
   },
-  async previewMajorEventCsv(
-    file: File,
-    majorId: string,
-  ): Promise<MajorEventCsvPreview> {
-    const token = getAccessToken();
-    if (!token) throw new Error("Sign in to continue");
+  async startEvent(eventId: string) {
+    return (await request(`/events/${encodeURIComponent(eventId)}/start`, { method: "POST" })).event;
+  },
+  async endEvent(eventId: string): Promise<{ event: { id: string; name: string; status: string }; deletedCodes: number }> {
+    const body = await request(`/events/${encodeURIComponent(eventId)}/end`, { method: "POST" });
+    return {
+      event: body.event as { id: string; name: string; status: string },
+      deletedCodes: Number(body.deletedCodes ?? 0),
+    };
+  },
+  async previewMajorEventCsv(file: File): Promise<MajorEventCsvPreview> {
+    if (!getAccessToken()) throw new Error("Sign in to continue");
     const form = new FormData();
     form.append("file", file);
-    form.append("majorId", majorId);
-    const response = await fetch(`${config.apiBaseUrl}/unified/events/candidates/import/preview`, {
+    const response = await authorizedFetch(`${config.apiBaseUrl}/unified/events/candidates/import/preview`, {
       method: "POST",
-      credentials: "include",
-      headers: { Authorization: `Bearer ${token}` },
       body: form,
     });
     const body: unknown = await response.json().catch(() => undefined);
@@ -289,10 +322,13 @@ export const unifiedElectionApi = {
   ) {
     return request(`/sessions/${encodeURIComponent(sessionId)}/${action}`, { method: "POST" });
   },
-  async archiveReset(sessionId: string, newSessionName: string) {
+  async deleteSession(sessionId: string) {
+    return request(`/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+  },
+  async archiveReset(sessionId: string, newSessionName?: string) {
     return request(`/sessions/${encodeURIComponent(sessionId)}/archive-reset`, {
       method: "POST",
-      body: JSON.stringify({ newSessionName }),
+      body: JSON.stringify(newSessionName ? { newSessionName } : {}),
     });
   },
   async getResults(sessionId: string): Promise<UnifiedResultsResponse> {
@@ -334,10 +370,19 @@ export const unifiedElectionApi = {
     sessionId: string,
     kingContestantId: string,
     queenContestantId: string,
+    votingCode?: string,
   ): Promise<{ acceptedAt: string }> {
+    const payload: {
+      kingContestantId: string;
+      queenContestantId: string;
+      votingCode?: string;
+    } = { kingContestantId, queenContestantId };
+    if (votingCode !== undefined) {
+      payload.votingCode = votingCode;
+    }
     const res = await request(`/voter/sessions/${encodeURIComponent(sessionId)}/ballots`, {
       method: "POST",
-      body: JSON.stringify({ kingContestantId, queenContestantId }),
+      body: JSON.stringify(payload),
     });
     return res.ballot as { acceptedAt: string };
   },

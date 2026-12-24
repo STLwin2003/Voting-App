@@ -201,7 +201,7 @@
 .st-btn-secondary { background: #ffffff; color: #0f172a; border: 1px solid #e2e8f0; }
 .st-btn-secondary:hover:not(:disabled) { background: #f2f0ed; }
 
-/* Segmented Tabs (King | Queen, Pick | Manual) */
+/* Segmented Tabs (King | Queen) */
 .st-voter-tabs {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -311,47 +311,6 @@
 }
 .st-radio-ring.is-king-sel { background: #0f172a; border-color: #0f172a; color: #c8a96a; }
 .st-radio-ring.is-queen-sel { background: #c8a96a; border-color: #c8a96a; color: #1b1c1a; }
-
-/* Manual Bib Number Entry Cards */
-.st-num-card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 16px;
-  padding: 24px;
-  box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.05);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.st-num-card-head { display: flex; align-items: center; gap: 10px; }
-.st-num-icon {
-  width: 32px;
-  height: 32px;
-  border-radius: 9999px;
-  background: #ffefd5;
-  color: #402d00;
-  display: grid;
-  place-items: center;
-}
-.st-num-card h2 { margin: 0; font-size: 16px; font-weight: 600; }
-.st-num-input {
-  width: 100%;
-  min-height: 64px;
-  padding: 0 16px;
-  border-radius: 12px;
-  border: 1px solid #e2e8f0;
-  background: #faf8f5;
-  text-align: center;
-  font-family: "Roboto", "Plus Jakarta Sans", sans-serif;
-  font-size: 20px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: #0f172a;
-}
-.st-num-input:focus-visible { outline: none; border-color: #c8a96a; box-shadow: 0 0 0 2px #c8a96a; }
-.st-num-hint { font-size: 12px; color: #5f6e84; text-align: center; margin: 0; }
-.st-num-match { font-size: 12px; font-weight: 600; color: #005236; text-align: center; margin: 0; }
-.st-num-miss { font-size: 12px; font-weight: 600; color: #ba1a1a; text-align: center; margin: 0; }
 
 /* Overall Major Selection Cards (WHOLE mode) */
 .st-major-select-card {

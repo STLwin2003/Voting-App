@@ -81,6 +81,7 @@
 }
 .cc-sidebar nav { display: flex; flex-direction: column; gap: 4px; }
 .cc-sidebar nav a {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -99,8 +100,23 @@
   background: rgba(255, 255, 255, 0.1);
 }
 .cc-sidebar nav a[aria-current="page"] {
-  background: var(--st-gold);
+  background: transparent;
   color: var(--st-on-gold);
+}
+.cc-sidebar nav a[aria-current="page"]:hover {
+  background: transparent;
+  color: var(--st-on-gold);
+}
+.cc-nav-active-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  background: var(--st-gold);
+  z-index: 0;
+}
+.cc-sidebar nav a > *:not(.cc-nav-active-bg) {
+  position: relative;
+  z-index: 1;
 }
 .cc-nav-icon { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none; }
 
@@ -326,28 +342,73 @@
 .cc-toolbar-controls { flex-wrap: wrap; }
 
 /* Inputs & Buttons */
-.cc-admin input:not([type="checkbox"]):not([type="radio"]),
-.cc-admin select,
-.cc-admin textarea {
-  min-height: 48px;
+:is(.cc-admin, .cc-motion-backdrop) input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+:is(.cc-admin, .cc-motion-backdrop) select,
+:is(.cc-admin, .cc-motion-backdrop) textarea {
+  box-sizing: border-box;
+  min-height: 46px;
   padding: 0 14px;
-  border: 1px solid var(--st-outline);
+  border: 1px solid var(--st-outline-strong);
   border-radius: 12px;
-  background: var(--st-bg);
+  background-color: var(--st-bg);
   color: var(--st-primary);
   font-family: inherit;
   font-size: 14px;
   line-height: 1.4;
+  transition: border-color 140ms ease-out, background-color 140ms ease-out, box-shadow 140ms ease-out;
 }
-.cc-admin textarea { min-height: 88px; padding: 10px 14px; resize: vertical; }
-.cc-admin select:not([multiple]) {
-  height: 48px;
-  padding: 0 14px;
-  line-height: 46px;
+:is(.cc-admin, .cc-motion-backdrop) input:not([type="checkbox"]):not([type="radio"]):not([type="file"])::placeholder,
+:is(.cc-admin, .cc-motion-backdrop) textarea::placeholder {
+  color: var(--st-muted);
+  opacity: 0.8;
 }
-.cc-admin button { cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 600; }
-.cc-admin button:disabled { opacity: 0.5; cursor: not-allowed; }
-.cc-admin :is(button, a, input, select, textarea):focus-visible {
+:is(.cc-admin, .cc-motion-backdrop) input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):hover:not(:disabled),
+:is(.cc-admin, .cc-motion-backdrop) select:hover:not(:disabled),
+:is(.cc-admin, .cc-motion-backdrop) textarea:hover:not(:disabled) {
+  border-color: #94a3b8;
+}
+:is(.cc-admin, .cc-motion-backdrop) textarea {
+  min-height: 88px;
+  padding: 12px 14px;
+  resize: vertical;
+}
+:is(.cc-admin, .cc-motion-backdrop) select:not([multiple]) {
+  height: 46px;
+  padding: 0 40px 0 14px;
+  line-height: normal;
+  appearance: none;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%235f6e84' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  background-size: 16px 16px;
+}
+:is(.cc-admin, .cc-motion-backdrop) select option {
+  background: var(--st-surface);
+  color: var(--st-primary);
+}
+:is(.cc-admin, .cc-motion-backdrop) :is(input, select, textarea):disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  background-color: var(--st-surface-subtle);
+}
+:is(.cc-admin, .cc-motion-backdrop) button {
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+:is(.cc-admin, .cc-motion-backdrop) button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+:is(.cc-admin, .cc-motion-backdrop) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea):focus {
+  outline: none;
+  border-color: var(--st-gold);
+  background-color: var(--st-surface);
+  box-shadow: 0 0 0 3px rgba(200, 169, 106, 0.22);
+}
+:is(.cc-admin, .cc-motion-backdrop) :is(button, a, input[type="checkbox"], input[type="radio"]):focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--st-gold);
 }
@@ -412,6 +473,7 @@
 .st-side-panel-head h2 { margin: 0; font-size: 18px; font-weight: 600; }
 .st-side-panel form { display: flex; flex-direction: column; gap: 16px; }
 .st-side-panel label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--st-primary); }
+.st-side-panel :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) { width: 100%; }
 .st-side-panel .st-sub-label { font-size: 12px; color: var(--st-muted); font-weight: 600; }
 .st-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .st-grid-pair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(80px, 1fr); gap: 8px; }
@@ -570,6 +632,36 @@
 /* Drawers & Modals */
 .cc-drawer, .cc-confirm { color: var(--st-primary); background: var(--st-surface); border: 1px solid var(--st-outline); padding: 0; }
 .cc-drawer::backdrop, .cc-confirm::backdrop { background: rgba(15, 23, 42, 0.45); }
+.cc-motion-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  font-family: var(--st-font-body);
+  color: var(--st-primary);
+}
+.cc-motion-backdrop.is-drawer {
+  justify-content: flex-end;
+  padding: 0;
+}
+.cc-motion-backdrop:not(.is-drawer) {
+  z-index: 950;
+}
+.cc-motion-drawer {
+  position: relative;
+  overflow-y: auto;
+  box-shadow: -8px 0 30px rgba(15, 23, 42, 0.14);
+}
+.cc-motion-confirm {
+  position: relative;
+  margin: 0;
+  box-shadow: 0 20px 45px rgba(15, 23, 42, 0.18);
+}
 .cc-drawer {
   position: fixed;
   inset: 0 0 0 auto;
@@ -579,6 +671,14 @@
   height: 100dvh;
   max-height: 100dvh;
   border-radius: 16px 0 0 16px;
+}
+.cc-drawer.is-half {
+  width: 50vw;
+}
+@media (max-width: 768px) {
+  .cc-drawer.is-half {
+    width: 100%;
+  }
 }
 .cc-confirm { margin: auto; width: min(440px, calc(100% - 32px)); border-radius: 16px; }
 .cc-dialog-content { padding: 24px; }
