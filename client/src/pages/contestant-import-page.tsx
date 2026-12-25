@@ -4,6 +4,7 @@ import { AdminLayout } from "../components/admin/AdminLayout";
 import {
   ConfirmDialog, DataTable, EmptyState, ErrorState, FormDrawer, LoadingState,
 } from "../components/admin/AdminControls";
+import { CustomSelect } from "../components/ui/CustomSelect";
 import { canAdminWrite, getAccessToken, getAuthenticatedUser } from "../services/auth";
 import { confirmContestantImport, listContestants, previewContestantCsv } from "../services/contestants";
 import { listManagedMajors } from "../services/majors";
@@ -174,14 +175,22 @@ function ContestantManagement({ canWrite }: { canWrite: boolean }) {
             value={searchInput} onChange={(event) => setSearchInput(event.target.value)} />
           <button className="cc-secondary" type="submit">Search</button>
         </form>
-        <label>Major<select value={majorId} onChange={(event) => {
-          setMajorId(event.target.value); setPage(1); setListLoading(true);
-        }}><option value="">All majors</option>
-          {majors.map((major) => <option key={major.id} value={major.id}>{major.name}{major.isActive ? "" : " (inactive)"}</option>)}
-        </select></label>
-        <label>Category<select value={category} onChange={(event) => {
-          setCategory(event.target.value as "all" | ContestantCategory); setPage(1); setListLoading(true);
-        }}><option value="all">All categories</option><option value="KING">King</option><option value="QUEEN">Queen</option></select></label>
+        <label>Major<CustomSelect aria-label="Major" menuMinWidth={220} value={majorId} onChange={(nextMajorId) => {
+          setMajorId(nextMajorId); setPage(1); setListLoading(true);
+        }} options={[
+          { value: "", label: "All majors" },
+          ...majors.map((major) => ({
+            value: major.id,
+            label: `${major.code} — ${major.name}${major.isActive ? "" : " (inactive)"}`,
+          })),
+        ]} /></label>
+        <label>Category<CustomSelect aria-label="Category" menuMinWidth={170} value={category} onChange={(next) => {
+          setCategory(next as "all" | ContestantCategory); setPage(1); setListLoading(true);
+        }} options={[
+          { value: "all", label: "All categories" },
+          { value: "KING", label: "King" },
+          { value: "QUEEN", label: "Queen" },
+        ]} /></label>
         <button className="cc-secondary" type="button" onClick={clearFilters}>Clear filters</button>
       </div>
       {majorError && <ErrorState>Could not load major filters. {majorError}</ErrorState>}

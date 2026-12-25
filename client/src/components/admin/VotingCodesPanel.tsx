@@ -11,6 +11,7 @@ import {
   TablePagination,
 } from "./AdminControls";
 import { paginateRows, TABLE_PAGE_SIZE } from "./pagination";
+import { CustomSelect } from "../ui/CustomSelect";
 import {
   IconReset,
   IconSearch,
@@ -790,38 +791,40 @@ export function VotingCodesPanel({
               : "No open voting event found. Create a voting event before generating OTP codes."}
           </small>
         </div>
-        <select
+        <CustomSelect
           aria-label="Select voting event for OTP codes"
+          block={false}
+          menuMinWidth={240}
+          style={{ minWidth: 220 }}
           value={selectedEventId}
           disabled={sendingEmails || busy || events.length === 0}
-          onChange={(e) => {
-            setSelectedEventId(e.currentTarget.value);
+          placeholder="No voting events"
+          onChange={(nextEventId) => {
+            setSelectedEventId(nextEventId);
             setRevealedCodes(null);
             resetDrawerState();
             setLoading(true);
             setPage(1);
           }}
-        >
-          {events.length === 0 ? (
-            <option value="">No voting events</option>
-          ) : (
-            events.map((ev) => {
-              const label =
-                ev.status === "DRAFT"
-                  ? "Upcoming"
-                  : ev.status === "ACTIVE"
-                    ? "Active"
-                    : ev.status === "COMPLETED"
-                      ? "Completed"
-                      : "Archived";
-              return (
-                <option key={ev.id} value={ev.id}>
-                  {ev.name} ({label})
-                </option>
-              );
-            })
-          )}
-        </select>
+          options={
+            events.length === 0
+              ? [{ value: "", label: "No voting events" }]
+              : events.map((ev) => {
+                  const label =
+                    ev.status === "DRAFT"
+                      ? "Upcoming"
+                      : ev.status === "ACTIVE"
+                        ? "Active"
+                        : ev.status === "COMPLETED"
+                          ? "Completed"
+                          : "Archived";
+                  return {
+                    value: ev.id,
+                    label: `${ev.name} (${label})`,
+                  };
+                })
+          }
+        />
       </section>
 
       <section aria-label="Voting code summary" className="cc-dashboard-stats">
@@ -902,16 +905,19 @@ export function VotingCodesPanel({
               </button>
             )}
             <div style={{ display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <select
+              <CustomSelect
                 aria-label="Regenerate condition"
+                block={false}
+                menuMinWidth={165}
                 value={regenerateScope}
                 disabled={!canGenerateOtp || busy || sendingEmails}
-                onChange={(e) => setRegenerateScope(e.currentTarget.value as RegenerateScope)}
-              >
-                <option value="failed">Failed ({failedCodeCount})</option>
-                <option value="pending">Pending ({pendingCodeCount})</option>
-                <option value="all">All ({stats.activeStudents})</option>
-              </select>
+                onChange={(next) => setRegenerateScope(next as RegenerateScope)}
+                options={[
+                  { value: "failed", label: `Failed (${failedCodeCount})` },
+                  { value: "pending", label: `Pending (${pendingCodeCount})` },
+                  { value: "all", label: `All (${stats.activeStudents})` },
+                ]}
+              />
               <button
                 type="button"
                 className="cc-secondary"
@@ -958,31 +964,33 @@ export function VotingCodesPanel({
             }}
           />
         </div>
-        <select
+        <CustomSelect
           aria-label="Filter by code assignment"
           value={assignedFilter}
-          onChange={(e) => {
-            setAssignedFilter(e.currentTarget.value as "ALL" | "ASSIGNED" | "MISSING");
+          onChange={(next) => {
+            setAssignedFilter(next as "ALL" | "ASSIGNED" | "MISSING");
             setPage(1);
           }}
-        >
-          <option value="ALL">Code Status: All</option>
-          <option value="ASSIGNED">Assigned</option>
-          <option value="MISSING">Missing Code</option>
-        </select>
-        <select
+          options={[
+            { value: "ALL", label: "Code Status: All" },
+            { value: "ASSIGNED", label: "Assigned" },
+            { value: "MISSING", label: "Missing Code" },
+          ]}
+        />
+        <CustomSelect
           aria-label="Filter by email delivery status"
           value={emailFilter}
-          onChange={(e) => {
-            setEmailFilter(e.currentTarget.value as "ALL" | VotingCodeEmailStatus);
+          onChange={(next) => {
+            setEmailFilter(next as "ALL" | VotingCodeEmailStatus);
             setPage(1);
           }}
-        >
-          <option value="ALL">Email Status: All</option>
-          <option value="SENT">Sent</option>
-          <option value="FAILED">Failed</option>
-          <option value="PENDING">Pending</option>
-        </select>
+          options={[
+            { value: "ALL", label: "Email Status: All" },
+            { value: "SENT", label: "Sent" },
+            { value: "FAILED", label: "Failed" },
+            { value: "PENDING", label: "Pending" },
+          ]}
+        />
       </section>
 
       {error && <ErrorState>{error}</ErrorState>}
@@ -1228,37 +1236,39 @@ export function VotingCodesPanel({
               aria-label="Filter CSV export by year and major"
               style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8, alignItems: "center" }}
             >
-              <select
+              <CustomSelect
                 aria-label="Filter CSV export by year"
                 value={csvYearFilter}
-                onChange={(e) => {
-                  setCsvYearFilter(e.currentTarget.value);
+                onChange={(nextYear) => {
+                  setCsvYearFilter(nextYear);
                   setCsvDownloaded(false);
                 }}
-              >
-                <option value="ALL">Year: All</option>
-                {revealedYearOptions.map((year) => (
-                  <option key={year} value={year}>
-                    Year: {year}
-                  </option>
-                ))}
-                {hasUnknownRevealedYear && <option value="UNKNOWN">Year: Unknown</option>}
-              </select>
-              <select
+                options={[
+                  { value: "ALL", label: "Year: All" },
+                  ...revealedYearOptions.map((year) => ({
+                    value: year,
+                    label: `Year: ${year}`,
+                  })),
+                  ...(hasUnknownRevealedYear
+                    ? [{ value: "UNKNOWN", label: "Year: Unknown" }]
+                    : []),
+                ]}
+              />
+              <CustomSelect
                 aria-label="Filter CSV export by major"
                 value={csvMajorFilter}
-                onChange={(e) => {
-                  setCsvMajorFilter(e.currentTarget.value);
+                onChange={(nextMajor) => {
+                  setCsvMajorFilter(nextMajor);
                   setCsvDownloaded(false);
                 }}
-              >
-                <option value="ALL">Major: All</option>
-                {revealedMajorOptions.map((code) => (
-                  <option key={code} value={code}>
-                    Major: {code === "—" ? "Unassigned" : code}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: "ALL", label: "Major: All" },
+                  ...revealedMajorOptions.map((code) => ({
+                    value: code,
+                    label: `Major: ${code === "—" ? "Unassigned" : code}`,
+                  })),
+                ]}
+              />
             </div>
             <small style={{ color: "#5f6e84", fontSize: 12 }}>
               Showing {csvFilteredCodes.length} of {revealedCodes.length} code{revealedCodes.length === 1 ? "" : "s"} for CSV export.

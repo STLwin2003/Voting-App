@@ -11,6 +11,7 @@ import {
 } from "../components/admin/AdminControls";
 import { paginateRows, TABLE_PAGE_SIZE } from "../components/admin/pagination";
 import { CategoryBadge, ResultStatusBadge } from "../components/admin/ResultDisplay";
+import { CustomSelect } from "../components/ui/CustomSelect";
 import { formatResultDate } from "../components/admin/result-utils";
 import {
   downloadAnalyticsCsv,
@@ -141,102 +142,123 @@ function AdminAnalyticsContent() {
       <section className="cc-content-card cc-analytics-filters" aria-label="Analytics filters">
         <label>
           Event
-          <select
+          <CustomSelect
+            aria-label="Event"
             value={filters.eventId ?? ""}
-            onChange={(e) =>
+            onChange={(next) =>
               updateFilters({
                 ...filters,
-                eventId: e.target.value || undefined,
+                eventId: next || undefined,
                 sessionId: undefined,
                 majorId: undefined,
               })
             }
-          >
-            <option value="">All events</option>
-            {report?.events.map((event) => (
-              <option key={event.id} value={event.id}>{event.name}</option>
-            ))}
-          </select>
+            options={[
+              { value: "", label: "All events" },
+              ...(report?.events.map((event) => ({
+                value: event.id,
+                label: event.name,
+              })) ?? []),
+            ]}
+          />
         </label>
         <label>
           Session type
-          <select
+          <CustomSelect
+            aria-label="Session type"
             value={filters.type ?? ""}
-            onChange={(e) =>
+            onChange={(next) =>
               updateFilters({
                 ...filters,
-                type: (e.target.value || undefined) as SessionType | undefined,
+                type: (next || undefined) as SessionType | undefined,
                 sessionId: undefined,
               })
             }
-          >
-            <option value="">All types</option>
-            {sessionTypes.map((type) => (
-              <option key={type} value={type}>{typeLabels[type]}</option>
-            ))}
-          </select>
+            options={[
+              { value: "", label: "All types" },
+              ...sessionTypes.map((type) => ({
+                value: type,
+                label: typeLabels[type],
+              })),
+            ]}
+          />
         </label>
         <label>
           Voting session
-          <select
+          <CustomSelect
+            aria-label="Voting session"
             value={filters.sessionId ?? report?.selectedSession?.id ?? ""}
-            onChange={(e) =>
+            placeholder="No sessions"
+            disabled={!report?.sessions.length}
+            onChange={(next) =>
               updateFilters({
                 ...filters,
-                sessionId: e.target.value || undefined,
+                sessionId: next || undefined,
                 majorId: undefined,
               })
             }
-          >
-            {!report?.sessions.length && <option value="">No sessions</option>}
-            {report?.sessions.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.eventName} · {item.name}
-              </option>
-            ))}
-          </select>
+            options={
+              report?.sessions.length
+                ? report.sessions.map((item) => ({
+                    value: item.id,
+                    label: `${item.eventName} · ${item.name}`,
+                  }))
+                : [{ value: "", label: "No sessions" }]
+            }
+          />
         </label>
         <label>
           Major
-          <select
+          <CustomSelect
+            aria-label="Major"
             value={filters.majorId ?? ""}
-            onChange={(e) => updateFilters({ ...filters, majorId: e.target.value || undefined })}
-          >
-            <option value="">All majors</option>
-            {majorOptions.map((major) => (
-              <option key={major.majorId} value={major.majorId}>{major.majorName}</option>
-            ))}
-          </select>
+            onChange={(next) =>
+              updateFilters({ ...filters, majorId: next || undefined })
+            }
+            options={[
+              { value: "", label: "All majors" },
+              ...majorOptions.map((major) => ({
+                value: major.majorId,
+                label: major.majorName,
+              })),
+            ]}
+          />
         </label>
         <label>
           Candidate category
-          <select
+          <CustomSelect
+            aria-label="Candidate category"
             value={filters.category ?? ""}
-            onChange={(e) =>
+            onChange={(next) =>
               updateFilters({
                 ...filters,
-                category: (e.target.value || undefined) as AnalyticsCategory | undefined,
+                category: (next || undefined) as AnalyticsCategory | undefined,
               })
             }
-          >
-            <option value="">All categories</option>
-            <option value="KING">King</option>
-            <option value="QUEEN">Queen</option>
-          </select>
+            options={[
+              { value: "", label: "All categories" },
+              { value: "KING", label: "King" },
+              { value: "QUEEN", label: "Queen" },
+            ]}
+          />
         </label>
         <label>
           Result state
-          <select
+          <CustomSelect
+            aria-label="Result state"
             value={filters.resultState ?? ""}
-            onChange={(e) => updateFilters({ ...filters, resultState: e.target.value || undefined })}
-          >
-            <option value="">All states</option>
-            <option value="PROVISIONAL">Provisional</option>
-            <option value="READY">Ready</option>
-            <option value="TIED">Tied</option>
-            <option value="NO_VOTES">No votes</option>
-            <option value="CONFIRMED">Confirmed</option>
-          </select>
+            onChange={(next) =>
+              updateFilters({ ...filters, resultState: next || undefined })
+            }
+            options={[
+              { value: "", label: "All states" },
+              { value: "PROVISIONAL", label: "Provisional" },
+              { value: "READY", label: "Ready" },
+              { value: "TIED", label: "Tied" },
+              { value: "NO_VOTES", label: "No votes" },
+              { value: "CONFIRMED", label: "Confirmed" },
+            ]}
+          />
         </label>
       </section>
 

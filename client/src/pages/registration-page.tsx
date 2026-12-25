@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
 import { motion } from "framer-motion";
-import { ChevronDown, Eye, EyeOff, ShieldCheck } from "lucide-react";
+import { Eye, EyeOff, ShieldCheck } from "lucide-react";
+import { CustomSelect } from "../components/ui/CustomSelect";
 import { PageTransition } from "../components/voter/PageTransition";
 import { CrownEmblem } from "../components/voter/VoterEmblems";
 import { fadeUpItem } from "../components/voter/motion";
@@ -221,45 +222,30 @@ function RegistrationForm() {
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 sm:gap-3">
-                  <div className="relative">
-                    <select
-                      aria-label="Academic Year"
-                      value={year}
-                      onChange={(e) => setYear(e.target.value)}
-                      className="w-full h-11 sm:h-12 pl-3 sm:pl-3.5 pr-8 rounded-xl bg-[#F7F8FA] border border-[#E2E8F0] text-[14.5px] sm:text-[15px] font-medium text-[#0F172A] appearance-none focus:outline-none focus:bg-white focus:border-[#0F172A] focus:ring-2 focus:ring-[#0F172A]/10 transition-all cursor-pointer"
-                    >
-                      {YEARS.map((y) => (
-                        <option key={y} value={y}>
-                          {y}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-[#475569] pointer-events-none absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2" />
-                  </div>
+                  <CustomSelect
+                    variant="voter"
+                    aria-label="Academic Year"
+                    value={year}
+                    onChange={(nextYear) => setYear(nextYear)}
+                    options={YEARS.map((y) => ({ value: y, label: y }))}
+                    menuMinWidth={140}
+                  />
 
-                  <div className="relative">
-                    <select
-                      aria-label="Major"
-                      name="major_id"
-                      value={majorId}
-                      disabled={majorsLoading || majors.length === 0}
-                      onChange={(e) => setMajorId(e.target.value)}
-                      className="w-full h-11 sm:h-12 pl-3 sm:pl-3.5 pr-8 rounded-xl bg-[#F7F8FA] border border-[#E2E8F0] text-[14.5px] sm:text-[15px] font-medium text-[#0F172A] appearance-none focus:outline-none focus:bg-white focus:border-[#0F172A] focus:ring-2 focus:ring-[#0F172A]/10 transition-all cursor-pointer disabled:opacity-60"
-                    >
-                      {majorsLoading ? (
-                        <option value="">Loading…</option>
-                      ) : majors.length === 0 ? (
-                        <option value="">No majors</option>
-                      ) : (
-                        majors.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.code}
-                          </option>
-                        ))
-                      )}
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-[#475569] pointer-events-none absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2" />
-                  </div>
+                  <CustomSelect
+                    variant="voter"
+                    aria-label="Major"
+                    name="major_id"
+                    value={majorId}
+                    disabled={majorsLoading || majors.length === 0}
+                    placeholder={majorsLoading ? "Loading…" : "No majors"}
+                    onChange={(nextMajorId) => setMajorId(nextMajorId)}
+                    menuMinWidth={290}
+                    options={majors.map((m) => ({
+                      value: m.id,
+                      label: `${m.code} — ${m.name}`,
+                      triggerLabel: m.code,
+                    }))}
+                  />
 
                   <input
                     id="register-roll-number"

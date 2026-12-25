@@ -9,6 +9,7 @@ import {
   TablePagination,
 } from "./AdminControls";
 import { paginateRows, TABLE_PAGE_SIZE } from "./pagination";
+import { CustomSelect } from "../ui/CustomSelect";
 import {
   IconCheck,
   IconDelete,
@@ -300,43 +301,49 @@ export function StudentRosterPanel({
             }}
           />
         </div>
-        <select
+        <CustomSelect
           aria-label="Filter roster by major"
           value={majorFilter}
-          onChange={(e) => {
-            setMajorFilter(e.currentTarget.value);
+          menuMinWidth={240}
+          onChange={(nextMajor) => {
+            setMajorFilter(nextMajor);
             setPage(1);
           }}
-        >
-          <option value="ALL">Major: All</option>
-          {majors.map((m) => (
-            <option key={m.id} value={m.id}>{m.code}</option>
-          ))}
-        </select>
-        <select
+          options={[
+            { value: "ALL", label: "Major: All" },
+            ...majors.map((m) => ({
+              value: m.id,
+              label: `${m.code} — ${m.name}`,
+              triggerLabel: m.code,
+            })),
+          ]}
+        />
+        <CustomSelect
           aria-label="Filter roster by registration"
           value={registeredFilter}
-          onChange={(e) => {
-            setRegisteredFilter(e.currentTarget.value as "ALL" | "REGISTERED" | "UNREGISTERED");
+          onChange={(next) => {
+            setRegisteredFilter(next as "ALL" | "REGISTERED" | "UNREGISTERED");
             setPage(1);
           }}
-        >
-          <option value="ALL">Account: All</option>
-          <option value="REGISTERED">Registered</option>
-          <option value="UNREGISTERED">Unregistered</option>
-        </select>
-        <select
+          options={[
+            { value: "ALL", label: "Account: All" },
+            { value: "REGISTERED", label: "Registered" },
+            { value: "UNREGISTERED", label: "Unregistered" },
+          ]}
+        />
+        <CustomSelect
           aria-label="Filter roster by status"
           value={statusFilter}
-          onChange={(e) => {
-            setStatusFilter(e.currentTarget.value as "ALL" | "ACTIVE" | "DISABLED");
+          onChange={(next) => {
+            setStatusFilter(next as "ALL" | "ACTIVE" | "DISABLED");
             setPage(1);
           }}
-        >
-          <option value="ALL">Status: All</option>
-          <option value="ACTIVE">Active</option>
-          <option value="DISABLED">Disabled</option>
-        </select>
+          options={[
+            { value: "ALL", label: "Status: All" },
+            { value: "ACTIVE", label: "Active" },
+            { value: "DISABLED", label: "Disabled" },
+          ]}
+        />
       </section>
 
       {error && <ErrorState>{error}</ErrorState>}

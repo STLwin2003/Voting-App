@@ -12,6 +12,7 @@ import {
   TablePagination,
 } from "../components/admin/AdminControls";
 import { paginateRows, TABLE_PAGE_SIZE } from "../components/admin/pagination";
+import { CustomSelect } from "../components/ui/CustomSelect";
 import {
   IconAdminPanelSettings,
   IconCheck,
@@ -255,13 +256,15 @@ function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
         setNotice(`Password reset for ${selected.name}. Active refresh sessions were revoked.`);
       } else if (drawerMode === "edit" && selected) {
         const isTargetSuperAdmin = selected.role === "SUPER_ADMIN";
+        const isSuperAdminSelection = permission === "READ_WRITE";
         const payload: Record<string, unknown> = {
           name: trimmedName,
           email: trimmedEmail || null,
           ...(isTargetSuperAdmin
             ? {}
             : {
-                adminPermission: permission,
+                role: isSuperAdminSelection ? "SUPER_ADMIN" : "ADMIN",
+                adminPermission: isSuperAdminSelection ? null : "READ",
                 status: accountStatus,
               }),
         };
@@ -273,14 +276,24 @@ function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
         resetFormFields();
         setNotice(`Updated admin account for ${updated.name}.`);
       } else {
-        const created = await createAdminUser({
-          role: "ADMIN",
-          name: trimmedName,
-          password: adminPassword,
-          adminPermission: permission,
-          ...(trimmedEmail ? { email: trimmedEmail } : {}),
-        });
-        const label = permission === "READ_WRITE" ? "Super Admin" : "Admin";
+        const isSuperAdminSelection = permission === "READ_WRITE";
+        const created = await createAdminUser(
+          isSuperAdminSelection
+            ? {
+                role: "SUPER_ADMIN",
+                name: trimmedName,
+                password: adminPassword,
+                ...(trimmedEmail ? { email: trimmedEmail } : {}),
+              }
+            : {
+                role: "ADMIN",
+                name: trimmedName,
+                password: adminPassword,
+                adminPermission: "READ",
+                ...(trimmedEmail ? { email: trimmedEmail } : {}),
+              },
+        );
+        const label = isSuperAdminSelection ? "Super Admin" : "Admin";
         setDrawerOpen(false);
         resetFormFields();
         setNotice(`Created admin account for ${created.name} (${label}).`);
@@ -453,33 +466,35 @@ function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
             }}
           />
         </div>
-        <select
+        <CustomSelect
           id="admin-access-filter"
-          aria-label="Filter by access permission"
+          aria-label="Filter by role and access"
           value={accessFilter}
-          onChange={(e) => {
-            setAccessFilter(e.currentTarget.value as AccessFilter);
+          onChange={(next) => {
+            setAccessFilter(next as AccessFilter);
             setPage(1);
           }}
-        >
-          <option value="ALL">Access: All</option>
-          <option value="SUPER_ADMIN">Super Admin</option>
-          <option value="READ">Admin</option>
-        </select>
-        <select
+          options={[
+            { value: "ALL", label: "Role: All" },
+            { value: "SUPER_ADMIN", label: "Super Admin" },
+            { value: "READ", label: "Admin" },
+          ]}
+        />
+        <CustomSelect
           id="admin-status-filter"
           aria-label="Filter by account status"
           value={statusFilter}
-          onChange={(e) => {
-            setStatusFilter(e.currentTarget.value as StatusFilter);
+          onChange={(next) => {
+            setStatusFilter(next as StatusFilter);
             setPage(1);
           }}
-        >
-          <option value="ALL">Status: All</option>
-          <option value="ACTIVE">Active</option>
-          <option value="PENDING">Pending</option>
-          <option value="SUSPENDED">Suspended</option>
-        </select>
+          options={[
+            { value: "ALL", label: "Status: All" },
+            { value: "ACTIVE", label: "Active" },
+            { value: "PENDING", label: "Pending" },
+            { value: "SUSPENDED", label: "Suspended" },
+          ]}
+        />
       </section>
 
       {loadError && <ErrorState>{loadError}</ErrorState>}
@@ -507,8 +522,7 @@ function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
                 <thead>
                   <tr>
                     <th scope="col">Administrator</th>
-                    <th scope="col">Role</th>
-                    <th scope="col">Access</th>
+                    <th scope="col">Role &amp; Access</th>
                     <th scope="col">Status</th>
                     <th scope="col">Created</th>
                     <th scope="col" style={{ textAlign: "right" }}>
@@ -532,11 +546,8 @@ function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
                         <td>
                           <strong>{row.name}</strong>
                           {isSelf && <span className="ca-self-tag">(You)</span>}
-                          <small className="ca-cell-sub">
-                            {row.email ? row.email : roleLabel(row)}
-                          </small>
+                          {row.email && <small className="ca-cell-sub">{row.email}</small>}
                         </td>
-                        <td>{isSuperAdminRow ? "Super Admin" : "Admin"}</td>
                         <td>
                           <span className={`ca-perm-pill ${badge.isWrite ? "is-rw" : "is-ro"}`}>
                             {badge.text}
@@ -738,7 +749,7 @@ function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
 
                   {drawerMode !== "reset" && !isEditingSuperAdmin && (
                     <fieldset className="ca-fieldset">
-                      <legend>Access Permission</legend>
+                      <legend>Role &amp; Access</legend>
                       <div className="ca-perm-grid is-drawer">
                         <label className="ca-perm-option">
                           <input
@@ -777,8 +788,9 @@ function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
                               <span className="ca-radio-dot" aria-hidden="true" />
                             </div>
                             <p>
-                              Full access to create, update, and delete events, teachers, and
-                              ballots.
+                              Full Super Admin access including settings, admin accounts, and
+                              election management. Cannot be deleted or downgraded by other
+                              Super Admins.
                             </p>
                           </div>
                         </label>
@@ -789,17 +801,18 @@ function AdminManagementContent({ currentUserId }: { currentUserId: string }) {
                   {drawerMode === "edit" && !isEditingSuperAdmin && (
                     <label htmlFor="admin-form-status">
                       Account Status
-                      <select
+                      <CustomSelect
                         id="admin-form-status"
                         value={accountStatus}
-                        onChange={(e) => setAccountStatus(e.currentTarget.value as UserStatus)}
-                      >
-                        <option value="ACTIVE">Active</option>
-                        <option value="SUSPENDED">Suspended</option>
-                        {selected?.status === "PENDING" && (
-                          <option value="PENDING">Pending</option>
-                        )}
-                      </select>
+                        onChange={(next) => setAccountStatus(next as UserStatus)}
+                        options={[
+                          { value: "ACTIVE", label: "Active" },
+                          { value: "SUSPENDED", label: "Suspended" },
+                          ...(selected?.status === "PENDING"
+                            ? [{ value: "PENDING", label: "Pending" }]
+                            : []),
+                        ]}
+                      />
                     </label>
                   )}
 

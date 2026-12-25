@@ -13,7 +13,8 @@
   font-weight: 650;
 }
 
-.cc-analytics-filters select {
+.cc-analytics-filters select,
+.cc-analytics-filters .cs-root {
   width: 100%;
   min-width: 0;
 }

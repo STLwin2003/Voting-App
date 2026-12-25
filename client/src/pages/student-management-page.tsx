@@ -14,6 +14,7 @@ import {
 import { paginateRows, TABLE_PAGE_SIZE } from "../components/admin/pagination";
 import { StudentRosterPanel } from "../components/admin/StudentRosterPanel";
 import { VotingCodesPanel } from "../components/admin/VotingCodesPanel";
+import { CustomSelect } from "../components/ui/CustomSelect";
 import {
   IconCheck,
   IconDelete,
@@ -395,50 +396,50 @@ function StudentManagementContent({ isSuperAdmin }: { isSuperAdmin: boolean }) {
             }}
           />
         </div>
-        <select
+        <CustomSelect
           aria-label="Filter by year"
           value={yearFilter}
-          onChange={(e) => {
-            setYearFilter(e.currentTarget.value);
+          onChange={(nextYear) => {
+            setYearFilter(nextYear);
             setPage(1);
           }}
-        >
-          <option value="ALL">Year: All</option>
-          {yearOptions.map((year) => (
-            <option key={year} value={year}>
-              {year}
-            </option>
-          ))}
-          {hasUnknownYear && <option value="UNKNOWN">Unknown</option>}
-        </select>
-        <select
+          options={[
+            { value: "ALL", label: "Year: All" },
+            ...yearOptions.map((year) => ({ value: year, label: year })),
+            ...(hasUnknownYear ? [{ value: "UNKNOWN", label: "Unknown" }] : []),
+          ]}
+        />
+        <CustomSelect
           aria-label="Filter by major"
           value={majorFilter}
-          onChange={(e) => {
-            setMajorFilter(e.currentTarget.value);
+          menuMinWidth={240}
+          onChange={(nextMajor) => {
+            setMajorFilter(nextMajor);
             setPage(1);
           }}
-        >
-          <option value="ALL">Major: All</option>
-          {majors.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.code}
-            </option>
-          ))}
-          <option value="UNASSIGNED">Unassigned</option>
-        </select>
-        <select
+          options={[
+            { value: "ALL", label: "Major: All" },
+            ...majors.map((m) => ({
+              value: m.id,
+              label: `${m.code} — ${m.name}`,
+              triggerLabel: m.code,
+            })),
+            { value: "UNASSIGNED", label: "Unassigned" },
+          ]}
+        />
+        <CustomSelect
           aria-label="Filter by account status"
           value={statusFilter}
-          onChange={(e) => {
-            setStatusFilter(e.currentTarget.value as "ALL" | "ACTIVE" | "SUSPENDED");
+          onChange={(next) => {
+            setStatusFilter(next as "ALL" | "ACTIVE" | "SUSPENDED");
             setPage(1);
           }}
-        >
-          <option value="ALL">Status: All</option>
-          <option value="ACTIVE">Active</option>
-          <option value="SUSPENDED">Suspended</option>
-        </select>
+          options={[
+            { value: "ALL", label: "Status: All" },
+            { value: "ACTIVE", label: "Active" },
+            { value: "SUSPENDED", label: "Suspended" },
+          ]}
+        />
       </section>
 
       {error && !drawerOpen && <ErrorState>{error}</ErrorState>}
@@ -605,17 +606,18 @@ function StudentManagementContent({ isSuperAdmin }: { isSuperAdmin: boolean }) {
 
                     <label>
                       Major Assignment
-                      <select
+                      <CustomSelect
+                        aria-label="Major Assignment"
                         value={majorId}
-                        onChange={(e) => setMajorId(e.currentTarget.value)}
-                      >
-                        <option value="">Unassigned</option>
-                        {majors.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.code} — {m.name}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(nextMajorId) => setMajorId(nextMajorId)}
+                        options={[
+                          { value: "", label: "Unassigned" },
+                          ...majors.map((m) => ({
+                            value: m.id,
+                            label: `${m.code} — ${m.name}`,
+                          })),
+                        ]}
+                      />
                     </label>
                   </>
                 )}

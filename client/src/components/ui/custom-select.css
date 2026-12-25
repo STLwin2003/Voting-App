@@ -1,0 +1,239 @@
+.cs-root {
+  position: relative;
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cs-root.is-block {
+  display: block;
+  width: 100%;
+}
+
+.cs-trigger {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  font-family: inherit;
+  transition: border-color 140ms ease-out, background-color 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.cs-trigger:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Admin theme trigger (matches admin.css inputs) */
+.cs-trigger.is-admin {
+  height: 46px;
+  min-height: 46px;
+  padding: 0 12px 0 14px;
+  border: 1px solid var(--st-outline-strong, #cbd5e1);
+  border-radius: 12px;
+  background-color: var(--st-bg, #faf8f5);
+  color: var(--st-primary, #0f172a);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.cs-trigger.is-admin:hover:not(:disabled) {
+  border-color: #94a3b8;
+}
+
+.cs-trigger.is-admin.is-open,
+.cs-trigger.is-admin:focus-visible {
+  outline: none;
+  border-color: var(--st-gold, #c8a96a);
+  background-color: var(--st-surface, #ffffff);
+  box-shadow: 0 0 0 3px rgba(200, 169, 106, 0.22);
+}
+
+.cs-trigger.is-admin:disabled {
+  background-color: var(--st-surface-subtle, #f2f0ed);
+}
+
+/* Voter auth theme trigger (matches registration/teacher login inputs) */
+.cs-trigger.is-voter {
+  height: 44px;
+  min-height: 44px;
+  padding: 0 12px 0 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background-color: #f7f8fa;
+  color: #0f172a;
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+@media (min-width: 640px) {
+  .cs-trigger.is-voter {
+    height: 48px;
+    min-height: 48px;
+    font-size: 15px;
+  }
+}
+
+.cs-trigger.is-voter:hover:not(:disabled) {
+  border-color: #cbd5e1;
+}
+
+.cs-trigger.is-voter.is-open,
+.cs-trigger.is-voter:focus-visible {
+  outline: none;
+  border-color: #0f172a;
+  background-color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.1);
+}
+
+.cs-trigger-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.cs-trigger-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cs-trigger-value.is-placeholder .cs-trigger-text {
+  color: #64748b;
+  font-weight: 400;
+}
+
+.cs-chevron {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: #5f6e84;
+  transition: transform 160ms ease-out, color 140ms ease-out;
+}
+
+.cs-trigger.is-open .cs-chevron {
+  transform: rotate(180deg);
+  color: #0f172a;
+}
+
+/* Floating popover listbox matching clean rounded checkmark menu design */
+.cs-menu {
+  position: fixed;
+  z-index: 1100;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow:
+    0 14px 34px -6px rgba(15, 23, 42, 0.14),
+    0 4px 12px -2px rgba(15, 23, 42, 0.06);
+  max-height: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-family: "Plus Jakarta Sans", Inter, "Segoe UI", system-ui, sans-serif;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.cs-menu::-webkit-scrollbar {
+  width: 6px;
+}
+
+.cs-menu::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 6px 0;
+}
+
+.cs-menu::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 9999px;
+}
+
+.cs-menu::-webkit-scrollbar-thumb:hover {
+  background-color: #94a3b8;
+}
+
+.cs-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #1e293b;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 110ms ease-out, color 110ms ease-out;
+}
+
+.cs-option.is-highlighted:not(.is-disabled),
+.cs-option:hover:not(.is-disabled) {
+  background-color: #f2f0ed;
+  color: #0f172a;
+}
+
+.cs-option.is-selected {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.cs-option.is-selected.is-highlighted:not(.is-disabled) {
+  background-color: #eeece7;
+}
+
+.cs-option.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cs-option-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cs-option-label {
+  overflow-wrap: anywhere;
+}
+
+.cs-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  flex: none;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+}
+
+.cs-check {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: #0f172a;
+}
+
+.cs-empty {
+  padding: 10px 12px;
+  color: #64748b;
+  font-size: 13px;
+  text-align: center;
+}
