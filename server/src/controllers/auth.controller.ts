@@ -57,6 +57,13 @@ export const adminLoginSchema = z
   })
   .strict();
 
+export const teacherLoginSchema = z
+  .object({
+    department: z.string().trim().min(1, "Select your department").max(255),
+    name: z.string().trim().min(1, "Select your name").max(255),
+  })
+  .strict();
+
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -344,6 +351,56 @@ export function createAuthController(options: AuthControllerOptions = {}) {
     });
   };
 
+  const listLoginTeachers: RequestHandler = async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const docs = await UserModel.find(
+      {
+        role: "STAFF",
+        status: "ACTIVE",
+        departmentName: { $type: "string", $ne: "" },
+      },
+      { name: 1, departmentName: 1 },
+    )
+      .sort({ departmentName: 1, name: 1 })
+      .lean<Array<{ _id: mongoose.Types.ObjectId; name: string; departmentName: string | null }>>();
+    res.json({
+      success: true,
+      teachers: docs
+        .filter((d) => typeof d.departmentName === "string" && d.departmentName.trim().length > 0)
+        .map((d) => ({
+          id: d._id.toString(),
+          name: d.name.trim(),
+          departmentName: d.departmentName!.trim(),
+        })),
+    });
+  };
+
+  const teacherLogin: RequestHandler = async (req, res) => {
+    const parsed = teacherLoginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      throw new HttpError(400, parsed.error.issues[0]?.message ?? "Select department and name");
+    }
+    const department = parsed.data.department.trim().replace(/\s+/g, " ");
+    const name = parsed.data.name.trim().replace(/\s+/g, " ");
+    const user = await UserModel.findOne({
+      role: "STAFF",
+      status: "ACTIVE",
+      departmentName: new RegExp(`^${escapeRegex(department)}$`, "i"),
+      name: new RegExp(`^${escapeRegex(name)}$`, "i"),
+    }).lean<IUser | null>();
+    if (!user) {
+      throw new HttpError(401, "Selected teacher account was not found or is inactive");
+    }
+
+    const cfg = getConfig();
+    const accessToken = await issueAuthSession(res, user, cfg, true);
+    res.json({
+      success: true,
+      accessToken,
+      user: toMongoSafeUser(user),
+    });
+  };
+
   const refresh: RequestHandler = async (req, res) => {
     assertAllowedOrigin(req.headers.origin);
     const cfg = getConfig();
@@ -517,6 +574,8 @@ export function createAuthController(options: AuthControllerOptions = {}) {
     register,
     login,
     adminLogin,
+    listLoginTeachers,
+    teacherLogin,
     refresh,
     logout,
     me,

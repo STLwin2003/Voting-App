@@ -74,6 +74,21 @@ async function readResponse(response: Response): Promise<unknown> {
   return body;
 }
 
+export interface LoginTeacherOption {
+  id: string;
+  name: string;
+  departmentName: string;
+}
+
+function isLoginTeacherOption(value: unknown): value is LoginTeacherOption {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.name === "string" &&
+    typeof value.departmentName === "string"
+  );
+}
+
 export async function listActiveMajors(): Promise<MajorOption[]> {
   const response = await fetch(`${config.apiBaseUrl}/majors`, {
     credentials: "include",
@@ -145,6 +160,49 @@ export async function loginStudent(input: {
     !isAuthUser(body.user)
   ) {
     throw new Error("Login response was invalid");
+  }
+  accessToken = body.accessToken;
+  authenticatedUser = body.user;
+  sessionRestored = true;
+  notifyAuthListeners();
+  return body.user;
+}
+
+export async function listLoginTeachers(): Promise<LoginTeacherOption[]> {
+  const response = await fetch(`${config.apiBaseUrl}/auth/teachers`, {
+    credentials: "include",
+  });
+  const body = await readResponse(response);
+  if (
+    !isRecord(body) ||
+    !Array.isArray(body.teachers) ||
+    !body.teachers.every(isLoginTeacherOption)
+  ) {
+    throw new Error("Could not load faculty list");
+  }
+  return body.teachers;
+}
+
+export async function loginTeacher(input: {
+  department: string;
+  name: string;
+}): Promise<AuthUser> {
+  const response = await fetch(`${config.apiBaseUrl}/auth/teacher/login`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      department: input.department,
+      name: input.name,
+    }),
+  });
+  const body = await readResponse(response);
+  if (
+    !isRecord(body) ||
+    typeof body.accessToken !== "string" ||
+    !isAuthUser(body.user)
+  ) {
+    throw new Error("Teacher login response was invalid");
   }
   accessToken = body.accessToken;
   authenticatedUser = body.user;

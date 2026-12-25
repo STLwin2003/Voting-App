@@ -10,6 +10,8 @@ export function createAuthRouter(options: AuthControllerOptions = {}) {
 
   router.post("/register", authLimiter, controller.register);
   router.post("/login", authLimiter, controller.login);
+  router.get("/teachers", controller.listLoginTeachers);
+  router.post("/teacher/login", authLimiter, controller.teacherLogin);
   router.post("/admin/login", authLimiter, controller.adminLogin);
   router.post("/refresh", authLimiter, controller.refresh);
   router.post("/logout", controller.logout);

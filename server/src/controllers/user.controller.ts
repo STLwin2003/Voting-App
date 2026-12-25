@@ -1,5 +1,7 @@
+import { extname } from "node:path";
 import type { RequestHandler } from "express";
 import mongoose from "mongoose";
+import multer, { MulterError } from "multer";
 import { z } from "zod";
 import { toMongoSafeUser } from "../middleware/auth.middleware.js";
 import {
@@ -32,6 +34,12 @@ import {
 import { normalizeStudentNameForMatch } from "../services/voting-code.service.js";
 import { HttpError } from "../utils/http-error.js";
 import { hashPassword } from "../utils/password.js";
+import {
+  buildTeacherKey,
+  parseTeacherCsv,
+  TeacherCsvValidationError,
+  type TeacherRecordInput,
+} from "../utils/teachers.csv.js";
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -68,7 +76,12 @@ export const createUserSchema = z.discriminatedUnion("role", [
       departmentName: z.string().trim().min(1, "Department is required").max(255),
       position: z.string().trim().max(255).nullable().optional(),
       email: optionalEmailSchema,
-      password: z.string().min(6, "Password must be at least 6 characters").max(128),
+      password: z
+        .string()
+        .min(6, "Password must be at least 6 characters")
+        .max(128)
+        .nullable()
+        .optional(),
       status: z.enum(["ACTIVE", "PENDING", "SUSPENDED"]).optional().default("ACTIVE"),
     })
     .strict(),
@@ -368,10 +381,19 @@ export const createUser: RequestHandler = async (req, res) => {
       }
     }
   } else if (data.role === "STAFF") {
-    departmentName = data.departmentName.trim();
+    storedName = normalizeStoredAdminName(data.name);
+    departmentName = normalizeStoredAdminName(data.departmentName);
+    const conflict = await UserModel.exists({
+      role: "STAFF",
+      name: new RegExp(`^${escapeRegex(storedName)}$`, "i"),
+      departmentName: new RegExp(`^${escapeRegex(departmentName)}$`, "i"),
+    });
+    if (conflict) {
+      throw new HttpError(409, "A teacher with this name already exists in that department");
+    }
     position = normalizeOptionalText(data.position);
     email = data.email ? normalizeEmail(data.email) : null;
-    passwordHash = await hashPassword(data.password);
+    passwordHash = data.password ? await hashPassword(data.password) : null;
     status = data.status ?? "ACTIVE";
   } else if (data.role === "ADMIN" || data.role === "SUPER_ADMIN") {
     storedName = normalizeStoredAdminName(data.name);
@@ -524,17 +546,29 @@ export const updateUser: RequestHandler = async (req, res) => {
     user.position = null;
     user.adminPermission = null;
   } else if (nextRole === "STAFF") {
-    const nextDepartment =
+    const rawDepartment =
       parsed.data.departmentName !== undefined
         ? normalizeOptionalText(parsed.data.departmentName)
         : user.departmentName;
-    if (!nextDepartment) {
+    if (!rawDepartment) {
       throw new HttpError(400, "Department is required for teacher client accounts");
+    }
+    const nextDepartment = normalizeStoredAdminName(rawDepartment);
+    const nextName = normalizeStoredAdminName(user.name);
+    const conflict = await UserModel.exists({
+      _id: { $ne: user._id },
+      role: "STAFF",
+      name: new RegExp(`^${escapeRegex(nextName)}$`, "i"),
+      departmentName: new RegExp(`^${escapeRegex(nextDepartment)}$`, "i"),
+    });
+    if (conflict) {
+      throw new HttpError(409, "A teacher with this name already exists in that department");
     }
     const nextPosition =
       parsed.data.position !== undefined
         ? normalizeOptionalText(parsed.data.position)
         : user.position;
+    user.name = nextName;
     user.departmentName = nextDepartment;
     user.position = nextPosition;
     user.normalizedAdminName = null;
@@ -732,4 +766,185 @@ export const deleteUser: RequestHandler = async (req, res) => {
     });
   }
   res.json({ success: true, deleted: true });
+};
+
+const TEACHER_BATCH_TTL_MS = 30 * 60_000;
+
+interface TeacherImportBatch {
+  actorId: string;
+  filename: string;
+  createdAt: number;
+  rows: TeacherRecordInput[];
+}
+
+const teacherImportBatches = new Map<string, TeacherImportBatch>();
+
+function pruneExpiredTeacherBatches() {
+  const cutoff = Date.now() - TEACHER_BATCH_TTL_MS;
+  for (const [id, batch] of teacherImportBatches.entries()) {
+    if (batch.createdAt < cutoff) teacherImportBatches.delete(id);
+  }
+}
+
+export function storeTeacherImportBatch(input: Omit<TeacherImportBatch, "createdAt">): string {
+  pruneExpiredTeacherBatches();
+  const batchId = new mongoose.Types.ObjectId().toString();
+  teacherImportBatches.set(batchId, { ...input, createdAt: Date.now() });
+  return batchId;
+}
+
+export function deleteTeacherImportBatch(batchId: string): void {
+  teacherImportBatches.delete(batchId);
+}
+
+const teacherCsvMultipart = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 0 },
+}).single("file");
+
+export const uploadTeacherCsv: RequestHandler = (req, res, next) => {
+  teacherCsvMultipart(req, res, (err: unknown) => {
+    if (!err) return next();
+    if (err instanceof MulterError && err.code === "LIMIT_FILE_SIZE") {
+      return next(new HttpError(413, "Teacher CSV file must be 2 MB or smaller"));
+    }
+    next(new HttpError(400, "Upload a single CSV file in the file field"));
+  });
+};
+
+const confirmTeacherImportSchema = z
+  .object({
+    batchId: z.string().trim().min(1, "Missing CSV import preview batchId"),
+  })
+  .strict();
+
+export const previewTeacherImport: RequestHandler = async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const file = req.file;
+  if (!file) throw new HttpError(400, "Choose a CSV file to preview");
+  if (extname(file.originalname).toLowerCase() !== ".csv") {
+    throw new HttpError(415, "Only .csv files are accepted");
+  }
+
+  const existingStaff = await UserModel.find(
+    { role: "STAFF" },
+    { name: 1, departmentName: 1 },
+  ).lean<Array<{ name: string; departmentName: string | null }>>();
+  const existingKeys = new Set(
+    existingStaff
+      .filter((u) => Boolean(u.departmentName))
+      .map((u) => buildTeacherKey(u.name, u.departmentName!)),
+  );
+
+  let preview;
+  try {
+    preview = parseTeacherCsv(file.buffer, existingKeys, file.originalname);
+  } catch (error) {
+    if (error instanceof TeacherCsvValidationError) {
+      throw new HttpError(400, error.message);
+    }
+    throw error;
+  }
+
+  const batchId =
+    preview.normalizedRecords.length > 0
+      ? storeTeacherImportBatch({
+          actorId: req.mongoUser!.id,
+          filename: preview.filename,
+          rows: preview.normalizedRecords,
+        })
+      : "";
+
+  const { normalizedRecords: _omit, ...publicPreview } = preview;
+  void _omit;
+
+  res.json({
+    success: true,
+    preview: {
+      batchId,
+      ...publicPreview,
+    },
+  });
+};
+
+export const confirmTeacherImport: RequestHandler = async (req, res) => {
+  const parsed = confirmTeacherImportSchema.safeParse(req.body);
+  if (!parsed.success) {
+    throw new HttpError(400, parsed.error.issues[0]?.message ?? "Missing CSV import preview batchId");
+  }
+  pruneExpiredTeacherBatches();
+  const batch = teacherImportBatches.get(parsed.data.batchId);
+  if (!batch || batch.actorId !== req.mongoUser!.id) {
+    throw new HttpError(404, "Teacher CSV preview expired or not found; re-upload the CSV");
+  }
+
+  const existingStaff = await UserModel.find(
+    { role: "STAFF" },
+    { name: 1, departmentName: 1 },
+  ).lean<Array<{ name: string; departmentName: string | null }>>();
+  const existingKeys = new Set(
+    existingStaff
+      .filter((u) => Boolean(u.departmentName))
+      .map((u) => buildTeacherKey(u.name, u.departmentName!)),
+  );
+
+  const toInsert: Array<{
+    name: string;
+    normalizedAdminName: null;
+    email: null;
+    emailVerified: false;
+    rollNumber: null;
+    studentRecordId: null;
+    majorId: null;
+    departmentName: string;
+    position: null;
+    passwordHash: null;
+    role: "STAFF";
+    adminPermission: null;
+    status: "ACTIVE";
+  }> = [];
+  let skippedCount = 0;
+
+  for (const row of batch.rows) {
+    const key = buildTeacherKey(row.name, row.departmentName);
+    if (existingKeys.has(key)) {
+      skippedCount += 1;
+      continue;
+    }
+    existingKeys.add(key);
+    toInsert.push({
+      name: row.name,
+      normalizedAdminName: null,
+      email: null,
+      emailVerified: false,
+      rollNumber: null,
+      studentRecordId: null,
+      majorId: null,
+      departmentName: row.departmentName,
+      position: null,
+      passwordHash: null,
+      role: "STAFF",
+      adminPermission: null,
+      status: "ACTIVE",
+    });
+  }
+
+  if (toInsert.length > 0) {
+    await UserModel.insertMany(toInsert);
+    await ActivityLogModel.create({
+      kind: "TEACHERS_IMPORTED",
+      title: `Imported ${toInsert.length} teacher${toInsert.length === 1 ? "" : "s"} from CSV`,
+      subtitle: `${batch.filename}${skippedCount > 0 ? ` · ${skippedCount} skipped` : ""}`,
+      sessionId: null,
+      at: new Date(),
+    });
+  }
+
+  deleteTeacherImportBatch(parsed.data.batchId);
+
+  res.status(201).json({
+    success: true,
+    importedCount: toInsert.length,
+    skippedCount,
+  });
 };

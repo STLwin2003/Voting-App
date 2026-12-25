@@ -107,3 +107,54 @@ export async function resetAdminUserPassword(id: string, password: string): Prom
 export async function deleteAdminUser(id: string): Promise<void> {
   await usersApi(`/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
+
+export interface TeacherPreviewRow {
+  rowNumber: number;
+  name: string;
+  departmentName: string;
+  valid: boolean;
+  duplicate: boolean;
+  errors: string[];
+}
+
+export interface TeacherCsvPreview {
+  batchId: string;
+  filename: string;
+  totalRows: number;
+  validRows: number;
+  invalidRows: number;
+  duplicateRows: number;
+  rows: TeacherPreviewRow[];
+}
+
+export async function previewTeacherCsv(file: File): Promise<TeacherCsvPreview> {
+  if (!getAccessToken()) throw new Error("Sign in to continue");
+  const form = new FormData();
+  form.append("file", file);
+  const res = await authorizedFetch(`${config.apiBaseUrl}/admin/users/teachers/import/preview`, {
+    method: "POST",
+    body: form,
+  });
+  const body: unknown = await res.json().catch(() => undefined);
+  if (!res.ok) {
+    const msg =
+      body && typeof body === "object" && "message" in body && typeof body.message === "string"
+        ? body.message
+        : "Could not preview teacher CSV";
+    throw new Error(msg);
+  }
+  return (body as { preview: TeacherCsvPreview }).preview;
+}
+
+export async function confirmTeacherCsv(
+  batchId: string,
+): Promise<{ importedCount: number; skippedCount: number }> {
+  const body = await usersApi("/teachers/import/confirm", {
+    method: "POST",
+    body: JSON.stringify({ batchId }),
+  });
+  return {
+    importedCount: Number(body.importedCount ?? 0),
+    skippedCount: Number(body.skippedCount ?? 0),
+  };
+}

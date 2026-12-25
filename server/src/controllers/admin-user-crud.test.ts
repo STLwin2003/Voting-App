@@ -448,4 +448,46 @@ describe("admin account CRUD endpoints", () => {
       "No Year",
     ]);
   });
+
+  it("promotes an ADMIN account to role SUPER_ADMIN with adminPermission cleared", async () => {
+    const adminId = new mongoose.Types.ObjectId();
+    const now = new Date();
+    const adminDoc = {
+      _id: adminId,
+      name: "Promoted Admin",
+      normalizedAdminName: "promoted admin",
+      email: null as string | null,
+      emailVerified: false,
+      rollNumber: null,
+      majorId: null,
+      departmentName: null,
+      position: null,
+      role: "ADMIN" as "ADMIN" | "SUPER_ADMIN",
+      adminPermission: "READ" as "READ" | "READ_WRITE" | null,
+      status: "ACTIVE" as const,
+      createdAt: now,
+      updatedAt: now,
+      save: vi.fn().mockResolvedValue(undefined),
+      toObject() {
+        return { ...this };
+      },
+    };
+    vi.spyOn(UserModel, "findById").mockResolvedValue(adminDoc as never);
+    vi.spyOn(UserModel, "exists").mockResolvedValue(null);
+    vi.spyOn(ActivityLogModel, "create").mockResolvedValue({} as never);
+
+    const res = mockRes();
+    await updateUser(
+      mockReq("SUPER_ADMIN", {
+        params: { id: adminId.toString() },
+        body: { role: "SUPER_ADMIN", adminPermission: null, status: "ACTIVE" },
+      }),
+      res,
+      noopNext,
+    );
+
+    expect(res.statusCode).toBe(200);
+    expect(adminDoc.role).toBe("SUPER_ADMIN");
+    expect(adminDoc.adminPermission).toBeNull();
+  });
 });

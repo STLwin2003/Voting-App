@@ -5,33 +5,35 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
+  FormDrawer,
   LoadingState,
   TablePagination,
 } from "../components/admin/AdminControls";
 import { paginateRows, TABLE_PAGE_SIZE } from "../components/admin/pagination";
+import { CustomSelect } from "../components/ui/CustomSelect";
 import {
   IconClose,
   IconDelete,
   IconEdit,
   IconSearch,
+  IconUpload,
 } from "../components/icons/StitchIcons";
 import {
   canAdminWrite,
   getAccessToken,
   getAuthenticatedUser,
-  listActiveMajors,
 } from "../services/auth";
 import {
+  confirmTeacherCsv,
   createAdminUser,
   deleteAdminUser,
   listAdminUsers,
+  previewTeacherCsv,
   updateAdminUser,
   type AdminUserRow,
+  type TeacherCsvPreview,
 } from "../services/users";
-import type { MajorOption } from "../types/auth";
 import "./admin-pages-redesign.css";
-
-const FALLBACK_DEPARTMENTS = ["CEIT", "Civil", "EC", "EP", "Mech", "Architecture"];
 
 export function ClientManagementPage() {
   const user = getAuthenticatedUser();
@@ -42,7 +44,6 @@ export function ClientManagementPage() {
 
 function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
   const [teachers, setTeachers] = useState<AdminUserRow[]>([]);
-  const [majors, setMajors] = useState<MajorOption[]>([]);
   const [search, setSearch] = useState("");
   const [deptFilter, setDeptFilter] = useState("ALL");
   const [page, setPage] = useState(1);
@@ -52,33 +53,20 @@ function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
 
   const [editing, setEditing] = useState<AdminUserRow | null>(null);
   const [teacherName, setTeacherName] = useState("");
-  const [teacherPassword, setTeacherPassword] = useState("");
-  const [department, setDepartment] = useState("CEIT");
+  const [department, setDepartment] = useState("");
   const [accountStatus, setAccountStatus] = useState<"ACTIVE" | "PENDING" | "SUSPENDED">("ACTIVE");
   const [saving, setSaving] = useState(false);
   const [formNotice, setFormNotice] = useState("");
   const [formError, setFormError] = useState("");
+  const [pageNotice, setPageNotice] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<AdminUserRow | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    void listActiveMajors()
-      .then((list) => {
-        if (!active) return;
-        setMajors(list);
-        if (list.length > 0) {
-          setDepartment((prev) =>
-            FALLBACK_DEPARTMENTS.includes(prev) ? list[0].code : prev || list[0].code,
-          );
-        }
-      })
-      .catch(() => {
-        // Fallback departments cover cases where majors are unavailable
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importConfirming, setImportConfirming] = useState(false);
+  const [importError, setImportError] = useState("");
+  const [importPreview, setImportPreview] = useState<TeacherCsvPreview | null>(null);
+  const [importInputKey, setImportInputKey] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -102,36 +90,40 @@ function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
   }, [reload]);
 
   const departmentOptions = useMemo(() => {
-    const base = majors.length > 0 ? majors.map((m) => m.code) : FALLBACK_DEPARTMENTS;
-    const set = new Set<string>(base);
+    const set = new Set<string>();
     for (const t of teachers) {
       const dept = t.departmentName?.trim();
       if (dept) set.add(dept);
     }
     return [...set].sort((a, b) => a.localeCompare(b));
-  }, [majors, teachers]);
+  }, [teachers]);
 
-  const defaultDept = departmentOptions[0] ?? "CEIT";
+  const defaultDept = departmentOptions[0] ?? "";
+  const activeDeptFilter =
+    deptFilter === "ALL" || departmentOptions.includes(deptFilter) ? deptFilter : "ALL";
+  const resolvedDepartment =
+    departmentOptions.length > 0 && !departmentOptions.includes(department)
+      ? defaultDept
+      : department;
 
   const filteredTeachers = useMemo(() => {
     const query = search.trim().toLowerCase();
     return teachers.filter((t) => {
-      const dept = t.departmentName ?? "";
+      const dept = t.departmentName?.trim() ?? "";
       const matchesQuery =
         !query ||
         t.name.toLowerCase().includes(query) ||
         dept.toLowerCase().includes(query);
-      const matchesDept = deptFilter === "ALL" || dept === deptFilter;
+      const matchesDept = activeDeptFilter === "ALL" || dept === activeDeptFilter;
       return matchesQuery && matchesDept;
     });
-  }, [teachers, search, deptFilter]);
+  }, [teachers, search, activeDeptFilter]);
 
   const teacherPage = paginateRows(filteredTeachers, page, TABLE_PAGE_SIZE);
 
   function resetForm() {
     setEditing(null);
     setTeacherName("");
-    setTeacherPassword("");
     setDepartment(defaultDept);
     setAccountStatus("ACTIVE");
     setFormNotice("");
@@ -141,11 +133,62 @@ function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
   function startEdit(row: AdminUserRow) {
     setEditing(row);
     setTeacherName(row.name);
-    setTeacherPassword("");
     setDepartment(row.departmentName ?? defaultDept);
     setAccountStatus(row.status);
     setFormNotice("");
     setFormError("");
+  }
+
+  function openImportDrawer() {
+    setImportError("");
+    setImportPreview(null);
+    setImportInputKey((k) => k + 1);
+    setImportOpen(true);
+  }
+
+  function closeImportDrawer() {
+    if (importBusy || importConfirming) return;
+    setImportOpen(false);
+    setImportError("");
+    setImportPreview(null);
+  }
+
+  async function handleCsvSelected(file: File | undefined) {
+    if (!file) return;
+    setImportBusy(true);
+    setImportError("");
+    setImportPreview(null);
+    try {
+      const preview = await previewTeacherCsv(file);
+      setImportPreview(preview);
+    } catch (cause) {
+      setImportError(cause instanceof Error ? cause.message : "Could not read CSV file");
+    } finally {
+      setImportBusy(false);
+      setImportInputKey((k) => k + 1);
+    }
+  }
+
+  async function handleConfirmImport() {
+    if (!importPreview || !importPreview.batchId || importConfirming) return;
+    setImportConfirming(true);
+    setImportError("");
+    setError("");
+    setPageNotice("");
+    try {
+      const result = await confirmTeacherCsv(importPreview.batchId);
+      setPageNotice(
+        `Imported ${result.importedCount} teacher${result.importedCount === 1 ? "" : "s"}` +
+          (result.skippedCount > 0 ? ` (${result.skippedCount} duplicate${result.skippedCount === 1 ? "" : "s"} skipped).` : "."),
+      );
+      setImportOpen(false);
+      setImportPreview(null);
+      setReload((n) => n + 1);
+    } catch (cause) {
+      setImportError(cause instanceof Error ? cause.message : "Could not import teachers");
+    } finally {
+      setImportConfirming(false);
+    }
   }
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
@@ -155,41 +198,40 @@ function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
       return;
     }
     const trimmedName = teacherName.trim();
+    const trimmedDept = (departmentOptions.length > 0 ? resolvedDepartment : department).trim();
     if (!trimmedName) {
       setFormError("Teacher name is required.");
       return;
     }
-    if (!editing && teacherPassword.length < 6) {
-      setFormError("Password is required and must be at least 6 characters.");
+    if (!trimmedDept) {
+      setFormError("Department is required.");
       return;
     }
     setSaving(true);
     setFormError("");
     setFormNotice("");
+    setPageNotice("");
     try {
       if (editing) {
         await updateAdminUser(editing.id, {
           name: trimmedName,
-          departmentName: department,
+          departmentName: trimmedDept,
           status: accountStatus,
         });
-        setFormNotice(`Updated ${trimmedName} (${department}).`);
+        setFormNotice(`Updated ${trimmedName} (${trimmedDept}).`);
         setEditing(null);
         setTeacherName("");
-        setTeacherPassword("");
         setDepartment(defaultDept);
         setAccountStatus("ACTIVE");
       } else {
         await createAdminUser({
           role: "STAFF",
           name: trimmedName,
-          departmentName: department,
-          password: teacherPassword,
+          departmentName: trimmedDept,
           status: accountStatus,
         });
-        setFormNotice(`Created ${trimmedName} (${department}).`);
+        setFormNotice(`Created ${trimmedName} (${trimmedDept}).`);
         setTeacherName("");
-        setTeacherPassword("");
         setDepartment(defaultDept);
         setAccountStatus("ACTIVE");
       }
@@ -232,6 +274,12 @@ function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
           <h1>Client Management</h1>
           <p>Create, view, update, and remove department teacher client accounts.</p>
         </div>
+        {canWrite && (
+          <button type="button" className="cc-primary" onClick={openImportDrawer}>
+            <IconUpload width={18} height={18} />
+            <span>Import CSV</span>
+          </button>
+        )}
       </div>
 
       <section aria-label="Teacher client filters" className="cm-filters">
@@ -251,25 +299,30 @@ function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
             }}
           />
         </div>
-        <select
+        <CustomSelect
           id="dept-filter"
           aria-label="Filter by department"
-          value={deptFilter}
-          onChange={(e) => {
-            setDeptFilter(e.target.value);
+          value={activeDeptFilter}
+          onChange={(nextDept) => {
+            setDeptFilter(nextDept);
             setPage(1);
           }}
-        >
-          <option value="ALL">Department: All</option>
-          {departmentOptions.map((dept) => (
-            <option key={dept} value={dept}>
-              {dept}
-            </option>
-          ))}
-        </select>
+          options={[
+            { value: "ALL", label: "Department: All" },
+            ...departmentOptions.map((dept) => ({
+              value: dept,
+              label: dept,
+            })),
+          ]}
+        />
       </section>
 
       {error && <ErrorState>{error}</ErrorState>}
+      {pageNotice && (
+        <p className="cc-feedback" role="status">
+          {pageNotice}
+        </p>
+      )}
 
       <div className="cm-split">
         <article className="cm-card">
@@ -374,56 +427,50 @@ function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
               />
             </label>
 
-            {!editing && (
-              <label className="cm-field">
-                <span>Password (min 6 chars)</span>
-                <input
-                  id="input-teacher-password"
-                  type="password"
-                  required
-                  minLength={6}
-                  maxLength={128}
-                  disabled={!canWrite}
-                  placeholder="Set portal password"
-                  value={teacherPassword}
-                  onChange={(e) => setTeacherPassword(e.target.value)}
-                />
-              </label>
-            )}
-
             <label className="cm-field">
               <span>Department</span>
-              <select
-                id="input-teacher-dept"
-                required
-                disabled={!canWrite}
-                value={department}
-                onChange={(e) => setDepartment(e.target.value)}
-              >
-                {departmentOptions.map((dept) => (
-                  <option key={dept} value={dept}>
-                    {dept}
-                  </option>
-                ))}
-              </select>
+              {departmentOptions.length > 0 ? (
+                <CustomSelect
+                  id="input-teacher-dept"
+                  disabled={!canWrite}
+                  value={resolvedDepartment}
+                  onChange={(nextDept) => setDepartment(nextDept)}
+                  options={departmentOptions.map((dept) => ({
+                    value: dept,
+                    label: dept,
+                  }))}
+                />
+              ) : (
+                <input
+                  id="input-teacher-dept"
+                  type="text"
+                  required
+                  maxLength={255}
+                  disabled={!canWrite}
+                  placeholder="e.g. Computer Engineering and Information Technology"
+                  value={department}
+                  onChange={(e) => setDepartment(e.target.value)}
+                />
+              )}
             </label>
 
             <label className="cm-field">
               <span>Account Status</span>
-              <select
+              <CustomSelect
                 id="input-teacher-status"
                 disabled={!canWrite}
                 value={accountStatus}
-                onChange={(e) =>
-                  setAccountStatus(e.target.value as "ACTIVE" | "PENDING" | "SUSPENDED")
+                onChange={(next) =>
+                  setAccountStatus(next as "ACTIVE" | "PENDING" | "SUSPENDED")
                 }
-              >
-                <option value="ACTIVE">Active</option>
-                <option value="PENDING">Pending</option>
-                {editing?.status === "SUSPENDED" && (
-                  <option value="SUSPENDED">Suspended</option>
-                )}
-              </select>
+                options={[
+                  { value: "ACTIVE", label: "Active" },
+                  { value: "PENDING", label: "Pending" },
+                  ...(editing?.status === "SUSPENDED"
+                    ? [{ value: "SUSPENDED", label: "Suspended" }]
+                    : []),
+                ]}
+              />
             </label>
 
             {!canWrite && (
@@ -459,6 +506,120 @@ function ClientManagementContent({ canWrite }: { canWrite: boolean }) {
           </form>
         </aside>
       </div>
+
+      {importOpen && (
+        <FormDrawer title="Import Teachers CSV" onClose={closeImportDrawer}>
+          <div className="st-drawer-body">
+            <label className={`cm-upload-zone${importBusy || importConfirming ? " is-disabled" : ""}`}>
+              <input
+                key={importInputKey}
+                type="file"
+                accept=".csv,text/csv"
+                disabled={importBusy || importConfirming}
+                onChange={(e) => void handleCsvSelected(e.currentTarget.files?.[0])}
+              />
+              <IconUpload width={22} height={22} />
+              <strong>{importBusy ? "Reading CSV…" : "Upload Teachers CSV"}</strong>
+              <small>
+                {importPreview ? importPreview.filename : "Columns: Name, Department"}
+              </small>
+            </label>
+
+            {importError && <ErrorState>{importError}</ErrorState>}
+
+            {importPreview && (
+              <>
+                <div className="cm-preview-stats">
+                  <span className="cm-status-pill is-active">
+                    {importPreview.validRows} Ready
+                  </span>
+                  {importPreview.duplicateRows > 0 && (
+                    <span className="cm-status-pill is-pending">
+                      {importPreview.duplicateRows} Duplicate
+                    </span>
+                  )}
+                  {importPreview.invalidRows > 0 && (
+                    <span className="cm-status-pill is-suspended">
+                      {importPreview.invalidRows} Invalid
+                    </span>
+                  )}
+                </div>
+
+                {importPreview.rows.length > 0 && (
+                  <div className="cm-preview-wrap">
+                    <table className="cm-table cm-preview-table" aria-label="Teacher CSV preview">
+                      <thead>
+                        <tr>
+                          <th>#</th>
+                          <th>Name</th>
+                          <th>Department</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {importPreview.rows.map((row) => (
+                          <tr key={`${row.rowNumber}-${row.name}`}>
+                            <td className="cc-tabular">{row.rowNumber}</td>
+                            <td>{row.name || "—"}</td>
+                            <td className="cm-teacher-dept">{row.departmentName || "—"}</td>
+                            <td>
+                              {row.valid ? (
+                                <span className="cm-status-pill is-active">Ready</span>
+                              ) : row.duplicate ? (
+                                <span
+                                  className="cm-status-pill is-pending"
+                                  title={row.errors.join("; ")}
+                                >
+                                  Duplicate
+                                </span>
+                              ) : (
+                                <span
+                                  className="cm-status-pill is-suspended"
+                                  title={row.errors.join("; ")}
+                                >
+                                  Invalid
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
+
+            <div className="cm-form-actions">
+              <button
+                type="button"
+                className="cc-secondary"
+                disabled={importBusy || importConfirming}
+                onClick={closeImportDrawer}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="cc-primary"
+                disabled={
+                  importBusy ||
+                  importConfirming ||
+                  !importPreview ||
+                  importPreview.validRows === 0
+                }
+                onClick={() => void handleConfirmImport()}
+              >
+                {importConfirming
+                  ? "Importing…"
+                  : importPreview && importPreview.validRows > 0
+                    ? `Import ${importPreview.validRows} Teacher${importPreview.validRows === 1 ? "" : "s"}`
+                    : "Import Teachers"}
+              </button>
+            </div>
+          </div>
+        </FormDrawer>
+      )}
 
       {confirmDelete && (
         <ConfirmDialog

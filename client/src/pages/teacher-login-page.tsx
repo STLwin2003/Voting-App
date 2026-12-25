@@ -1,14 +1,17 @@
-import { useState, type FormEvent } from "react";
-import { Link, Navigate, useNavigate } from "react-router";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Navigate, useNavigate } from "react-router";
 import { motion } from "framer-motion";
-import { Eye, EyeOff, ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
+import { CustomSelect } from "../components/ui/CustomSelect";
 import { PageTransition } from "../components/voter/PageTransition";
 import { CrownEmblem } from "../components/voter/VoterEmblems";
 import { fadeUpItem } from "../components/voter/motion";
 import {
   getAccessToken,
   getAuthenticatedUser,
-  loginStudent,
+  listLoginTeachers,
+  loginTeacher,
+  type LoginTeacherOption,
 } from "../services/auth";
 
 export function TeacherLoginPage() {
@@ -24,29 +27,70 @@ export function TeacherLoginPage() {
 
 function TeacherLoginForm() {
   const navigate = useNavigate();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
+  const [teachers, setTeachers] = useState<LoginTeacherOption[]>([]);
+  const [loadingTeachers, setLoadingTeachers] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [department, setDepartment] = useState("");
+  const [teacherName, setTeacherName] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void listLoginTeachers()
+      .then((list) => {
+        if (!active) return;
+        setTeachers(list);
+        setLoadError("");
+      })
+      .catch((cause: unknown) => {
+        if (!active) return;
+        setLoadError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not load faculty list.",
+        );
+      })
+      .finally(() => {
+        if (active) setLoadingTeachers(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const departments = useMemo(() => {
+    const set = new Set<string>();
+    for (const teacher of teachers) {
+      if (teacher.departmentName.trim()) set.add(teacher.departmentName.trim());
+    }
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [teachers]);
+
+  const departmentTeachers = useMemo(
+    () =>
+      teachers
+        .filter((t) => t.departmentName.trim() === department)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [teachers, department],
+  );
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
 
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setError("Please enter your faculty email address.");
+    if (!department) {
+      setError("Please select your department.");
       return;
     }
-    if (!password) {
-      setError("Please enter your password.");
+    if (!teacherName) {
+      setError("Please select your name.");
       return;
     }
 
     setSubmitting(true);
     try {
-      const user = await loginStudent({ email: trimmedEmail, password });
+      const user = await loginTeacher({ department, name: teacherName });
       if (user.role === "ADMIN" || user.role === "SUPER_ADMIN") {
         navigate("/admin/dashboard", { replace: true });
         return;
@@ -56,7 +100,7 @@ function TeacherLoginForm() {
       setError(
         requestError instanceof Error
           ? requestError.message
-          : "Invalid faculty email or password.",
+          : "Could not sign in with the selected department and name.",
       );
     } finally {
       setSubmitting(false);
@@ -87,8 +131,8 @@ function TeacherLoginForm() {
             </h1>
 
             <p className="mt-2.5 text-[13px] sm:text-[14px] leading-relaxed text-[#64748B] max-w-[310px] sm:max-w-[350px] mx-auto">
-              Sign in with your assigned faculty email and password to vote in
-              The Whole King &amp; Queen election.
+              Select your department and name to vote in The Whole King &amp;
+              Queen election.
             </p>
           </motion.div>
 
@@ -104,91 +148,91 @@ function TeacherLoginForm() {
               className="space-y-4 sm:space-y-5"
               noValidate
             >
-              {error && (
+              {(error || loadError) && (
                 <div
                   role="alert"
                   className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium"
                 >
-                  {error}
+                  {error || loadError}
                 </div>
+              )}
+
+              {!loadingTeachers && !loadError && departments.length === 0 && (
+                <p
+                  role="status"
+                  className="px-3.5 py-2.5 rounded-xl bg-[#FDF4DC] border border-[#E6CA8A] text-[#6B4E16] text-xs font-medium"
+                >
+                  No faculty records available yet. Please contact the election
+                  administrator.
+                </p>
               )}
 
               <div>
                 <label
-                  htmlFor="teacher-email"
+                  htmlFor="teacher-department"
                   className="block text-[13px] font-semibold text-[#1E293B] mb-1.5"
                 >
-                  Faculty Email
+                  Department
                 </label>
-                <input
-                  id="teacher-email"
-                  type="email"
-                  inputMode="email"
-                  maxLength={255}
-                  value={email}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
+                <CustomSelect
+                  id="teacher-department"
+                  variant="voter"
+                  value={department}
+                  disabled={loadingTeachers || departments.length === 0}
+                  placeholder={
+                    loadingTeachers
+                      ? "Loading departments…"
+                      : "Select your department"
+                  }
+                  onChange={(nextDept) => {
+                    setDepartment(nextDept);
+                    setTeacherName("");
                     if (error) setError("");
                   }}
-                  placeholder="faculty@university.edu"
-                  autoComplete="email"
-                  className="w-full h-11 sm:h-12 px-4 rounded-xl bg-[#F7F8FA] border border-[#E2E8F0] text-[14.5px] sm:text-[15px] text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:bg-white focus:border-[#0F172A] focus:ring-2 focus:ring-[#0F172A]/10 transition-all"
+                  options={departments.map((dept) => ({
+                    value: dept,
+                    label: dept,
+                  }))}
                 />
               </div>
 
               <div>
                 <label
-                  htmlFor="teacher-password"
+                  htmlFor="teacher-name"
                   className="block text-[13px] font-semibold text-[#1E293B] mb-1.5"
                 >
-                  Password
+                  Name
                 </label>
-                <div className="relative">
-                  <input
-                    id="teacher-password"
-                    type={showPassword ? "text" : "password"}
-                    maxLength={128}
-                    value={password}
-                    onChange={(e) => {
-                      setPassword(e.target.value);
-                      if (error) setError("");
-                    }}
-                    placeholder="Enter your password"
-                    autoComplete="current-password"
-                    className="w-full h-11 sm:h-12 pl-4 pr-11 rounded-xl bg-[#F7F8FA] border border-[#E2E8F0] text-[14.5px] sm:text-[15px] text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:bg-white focus:border-[#0F172A] focus:ring-2 focus:ring-[#0F172A]/10 transition-all"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#64748B] hover:text-[#0F172A] transition-colors"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                  >
-                    {showPassword ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
+                <CustomSelect
+                  id="teacher-name"
+                  variant="voter"
+                  value={teacherName}
+                  disabled={!department || departmentTeachers.length === 0}
+                  placeholder={
+                    !department
+                      ? "Select your department first"
+                      : "Select your name"
+                  }
+                  onChange={(nextName) => {
+                    setTeacherName(nextName);
+                    if (error) setError("");
+                  }}
+                  options={departmentTeachers.map((teacher) => ({
+                    value: teacher.name,
+                    label: teacher.name,
+                  }))}
+                />
               </div>
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={
+                  submitting || loadingTeachers || departments.length === 0
+                }
                 className="w-full h-12 sm:h-[52px] !mt-5 rounded-xl bg-[#0D1629] hover:bg-[#172542] active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed text-white text-[15px] font-semibold tracking-wide shadow-sm transition-all cursor-pointer"
               >
                 {submitting ? "Signing in…" : "Sign In"}
               </button>
-
-              <p className="pt-1 text-center text-[13px] text-[#64748B]">
-                Student voter?{" "}
-                <Link
-                  to="/login"
-                  className="font-semibold text-[#0F172A] hover:underline underline-offset-4 transition-colors"
-                >
-                  Student Login
-                </Link>
-              </p>
             </form>
           </motion.div>
         </main>
