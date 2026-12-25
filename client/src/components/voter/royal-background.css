@@ -1,0 +1,206 @@
+/* Luxury Royal 3D Animated Background — 4-Layer Architecture
+ * Layer 1: Warm ivory / cream studio base
+ * Layer 2: Lazy-loaded Three.js WebGL 3D royal objects (or static SVG fallback)
+ * Layer 3: Subtle studio lighting & soft center readability veil
+ * Layer 4: Existing voting UI (relative z-10)
+ */
+
+.rb-root {
+  position: relative;
+  min-height: 100vh;
+  width: 100%;
+  background: #faf9f5;
+  overflow-x: clip;
+}
+
+/* Layer 1: Warm ivory / cream base with restrained studio pools */
+.rb-base {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 14% 20%, rgba(235, 217, 178, 0.34) 0%, transparent 44%),
+    radial-gradient(circle at 86% 24%, rgba(226, 213, 186, 0.28) 0%, transparent 42%),
+    radial-gradient(circle at 84% 82%, rgba(208, 214, 224, 0.26) 0%, transparent 44%),
+    radial-gradient(circle at 16% 80%, rgba(226, 198, 152, 0.24) 0%, transparent 42%),
+    linear-gradient(180deg, #fbfaf6 0%, #faf9f5 52%, #f5f1e8 100%);
+}
+
+/* Layer 2: 3D canvas host (or WebGL fallback host) */
+.rb-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 650ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rb-stage.is-ready {
+  opacity: 1;
+}
+
+.rb-stage canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* Layer 3: Soft lighting reflections & calm ivory center reading corridor */
+.rb-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      ellipse 46% 88% at 50% 48%,
+      rgba(250, 249, 245, 0.72) 0%,
+      rgba(250, 249, 245, 0.34) 55%,
+      transparent 100%
+    ),
+    radial-gradient(circle at 8% 12%, rgba(255, 248, 232, 0.42) 0%, transparent 32%),
+    radial-gradient(circle at 92% 88%, rgba(244, 236, 218, 0.3) 0%, transparent 34%);
+}
+
+/* Subtle diagonal warm studio sheen */
+.rb-sheen {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    125deg,
+    rgba(255, 252, 242, 0.25) 0%,
+    transparent 36%,
+    rgba(200, 169, 106, 0.045) 52%,
+    transparent 68%,
+    rgba(255, 250, 238, 0.18) 100%
+  );
+}
+
+/* Layer 4: Foreground voting interface */
+.rb-content {
+  position: relative;
+  z-index: 10;
+  min-height: 100vh;
+}
+
+/* Delicate ultra-fine framing corners echoing luxury gala stationery */
+.rb-ornament-frame {
+  position: fixed;
+  inset: 18px;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: 26px;
+  border: 1px solid rgba(200, 169, 106, 0.14);
+}
+
+/* Static Luxury Fallback when WebGL is unavailable */
+.rb-fallback {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.rb-fallback-item {
+  position: absolute;
+  opacity: 0.48;
+  filter: drop-shadow(0 18px 28px rgba(120, 92, 42, 0.14));
+}
+
+.rb-fallback-crown {
+  top: 7%;
+  left: max(2%, calc(50% - 560px));
+  width: clamp(130px, 16vw, 230px);
+}
+
+.rb-fallback-queen {
+  bottom: 9%;
+  left: max(3%, calc(50% - 540px));
+  width: clamp(92px, 11vw, 155px);
+}
+
+.rb-fallback-king {
+  bottom: 12%;
+  right: max(3%, calc(50% - 540px));
+  width: clamp(104px, 12vw, 175px);
+}
+
+.rb-fallback-ring {
+  top: 10%;
+  right: max(2%, calc(50% - 520px));
+  width: clamp(110px, 13vw, 190px);
+  opacity: 0.34;
+}
+
+.rb-fallback-orb {
+  position: absolute;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(208, 176, 110, 0.45) 0%, transparent 72%);
+}
+
+@media (max-width: 1024px) {
+  .rb-veil {
+    background:
+      radial-gradient(
+        ellipse 66% 90% at 50% 48%,
+        rgba(250, 249, 245, 0.78) 0%,
+        rgba(250, 249, 245, 0.42) 60%,
+        transparent 100%
+      );
+  }
+  .rb-ornament-frame {
+    inset: 12px;
+    border-radius: 20px;
+  }
+}
+
+@media (max-width: 640px) {
+  .rb-veil {
+    background:
+      radial-gradient(
+        ellipse 82% 88% at 50% 48%,
+        rgba(250, 249, 245, 0.84) 0%,
+        rgba(250, 249, 245, 0.48) 65%,
+        transparent 100%
+      );
+  }
+  .rb-ornament-frame {
+    display: none;
+  }
+  .rb-fallback-crown {
+    top: 3%;
+    left: -18px;
+    width: 118px;
+    opacity: 0.32;
+  }
+  .rb-fallback-queen {
+    bottom: 14%;
+    left: -16px;
+    width: 82px;
+    opacity: 0.28;
+  }
+  .rb-fallback-king {
+    bottom: 18%;
+    right: -18px;
+    width: 88px;
+    opacity: 0.28;
+  }
+  .rb-fallback-ring {
+    top: 5%;
+    right: -24px;
+    width: 96px;
+    opacity: 0.24;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rb-stage {
+    transition: none;
+  }
+}
