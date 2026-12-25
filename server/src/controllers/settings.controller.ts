@@ -13,6 +13,9 @@ const settingsPatchSchema = z
     privacyBlurDefault: z.boolean().optional(),
     hideLiveVoteCounts: z.boolean().optional(),
     votingSystemLocked: z.boolean().optional(),
+    redAlertSoundEnabled: z.boolean().optional(),
+    redAlertVolume: z.number().finite().min(0).max(100).optional(),
+    redAlertFinalTenOnly: z.boolean().optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, "Provide at least one setting");
@@ -26,6 +29,9 @@ export const getSettings: RequestHandler = async (_req, res) => {
       privacyBlurDefault: s.privacyBlurDefault,
       hideLiveVoteCounts: s.hideLiveVoteCounts,
       votingSystemLocked: s.votingSystemLocked,
+      redAlertSoundEnabled: s.redAlertSoundEnabled ?? true,
+      redAlertVolume: s.redAlertVolume ?? 70,
+      redAlertFinalTenOnly: s.redAlertFinalTenOnly ?? true,
       updatedBy: s.updatedBy ? s.updatedBy.toString() : null,
       updatedAt: s.updatedAt.toISOString(),
       emailOtpEnabled: parseOptionalSmtpEnvironment() !== null,
@@ -65,6 +71,9 @@ export const updateSettings: RequestHandler = async (req, res) => {
       privacyBlurDefault: updated.privacyBlurDefault,
       hideLiveVoteCounts: updated.hideLiveVoteCounts,
       votingSystemLocked: updated.votingSystemLocked,
+      redAlertSoundEnabled: updated.redAlertSoundEnabled ?? true,
+      redAlertVolume: updated.redAlertVolume ?? 70,
+      redAlertFinalTenOnly: updated.redAlertFinalTenOnly ?? true,
       updatedBy: updated.updatedBy ? updated.updatedBy.toString() : null,
       updatedAt: updated.updatedAt.toISOString(),
       emailOtpEnabled: parseOptionalSmtpEnvironment() !== null,

@@ -6,6 +6,9 @@ export interface SystemSettings {
   votingSystemLocked: boolean;
   hideLiveVoteCounts: boolean;
   privacyBlurDefault: boolean;
+  redAlertSoundEnabled?: boolean;
+  redAlertVolume?: number;
+  redAlertFinalTenOnly?: boolean;
   updatedBy: string | null;
   updatedAt: string;
   emailOtpEnabled: boolean;
@@ -41,6 +44,9 @@ export function updateSystemSettings(patch: {
   votingSystemLocked?: boolean;
   hideLiveVoteCounts?: boolean;
   privacyBlurDefault?: boolean;
+  redAlertSoundEnabled?: boolean;
+  redAlertVolume?: number;
+  redAlertFinalTenOnly?: boolean;
 }): Promise<SystemSettings> {
   return request({ method: "PATCH", body: JSON.stringify(patch) });
 }

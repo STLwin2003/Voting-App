@@ -8,6 +8,9 @@ export interface ISystemSettings {
   privacyBlurDefault: boolean;
   hideLiveVoteCounts: boolean;
   votingSystemLocked: boolean;
+  redAlertSoundEnabled: boolean;
+  redAlertVolume: number;
+  redAlertFinalTenOnly: boolean;
   updatedBy: Types.ObjectId | null;
   createdAt: Date;
   updatedAt: Date;
@@ -20,6 +23,9 @@ const systemSettingsSchema = new Schema<ISystemSettings>(
     privacyBlurDefault: { type: Boolean, default: false },
     hideLiveVoteCounts: { type: Boolean, default: false },
     votingSystemLocked: { type: Boolean, default: false },
+    redAlertSoundEnabled: { type: Boolean, default: true },
+    redAlertVolume: { type: Number, default: 70, min: 0, max: 100 },
+    redAlertFinalTenOnly: { type: Boolean, default: true },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true, versionKey: false },

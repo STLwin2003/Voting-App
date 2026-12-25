@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate } from "react-router";
+import { Square, Volume2 } from "lucide-react";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import {
   ConfirmDialog,
@@ -12,6 +13,10 @@ import {
   IconTable,
   IconWarning,
 } from "../components/icons/StitchIcons";
+import {
+  previewEmergencySiren,
+  stopAllAlertAudio,
+} from "../lib/red-alert-sound";
 import { downloadAnalyticsCsv, downloadAnalyticsPdf } from "../services/analytics";
 import { getAccessToken, getAuthenticatedUser } from "../services/auth";
 import {
@@ -38,6 +43,14 @@ function AdminSettingsContent() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [confirmLock, setConfirmLock] = useState<boolean | null>(null);
+  const [volumeDraft, setVolumeDraft] = useState<number | null>(null);
+  const [previewingSiren, setPreviewingSiren] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      stopAllAlertAudio();
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -65,6 +78,9 @@ function AdminSettingsContent() {
       votingSystemLocked?: boolean;
       hideLiveVoteCounts?: boolean;
       privacyBlurDefault?: boolean;
+      redAlertSoundEnabled?: boolean;
+      redAlertVolume?: number;
+      redAlertFinalTenOnly?: boolean;
     },
     message: string,
   ) {
@@ -177,6 +193,163 @@ function AdminSettingsContent() {
                   </div>
                   <span className="cc-code">4 Roles</span>
                 </div>
+                {settings && (() => {
+                  const sirenEnabled = settings.redAlertSoundEnabled !== false;
+                  const savedVolume = settings.redAlertVolume ?? 70;
+                  const currentVolume = volumeDraft ?? savedVolume;
+                  const finalTenOnly = settings.redAlertFinalTenOnly !== false;
+                  const volumeDirty = currentVolume !== savedVolume;
+
+                  return (
+                    <div
+                      className="st-control-card"
+                      style={{ flexDirection: "column", alignItems: "stretch", gap: 16 }}
+                    >
+                      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16 }}>
+                        <div>
+                          <strong>Emergency Alert Siren System</strong>
+                          <small>
+                            Cinematic multi-stage military/command-center siren for the voting countdown across the Live Leaderboard and active ballots (respects browser audio unlock rules).
+                          </small>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          className="st-switch"
+                          aria-checked={sirenEnabled}
+                          aria-label="Toggle emergency alert siren"
+                          disabled={saving}
+                          onClick={() => {
+                            if (sirenEnabled) {
+                              stopAllAlertAudio();
+                              setPreviewingSiren(false);
+                            }
+                            void applySetting(
+                              { redAlertSoundEnabled: !sirenEnabled },
+                              sirenEnabled
+                                ? "Emergency alert siren disabled."
+                                : "Emergency alert siren enabled.",
+                            );
+                          }}
+                        >
+                          <span className="st-switch-thumb">
+                            {sirenEnabled && <IconCheck width={11} height={11} />}
+                          </span>
+                        </button>
+                      </div>
+
+                      <div
+                        style={{
+                          display: "grid",
+                          gap: 14,
+                          paddingTop: 14,
+                          borderTop: "1px solid #e2e8f0",
+                        }}
+                      >
+                        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                          <label htmlFor="ra-volume-slider" style={{ fontSize: 13, fontWeight: 600, color: "#0f172a" }}>
+                            Alarm Volume: <span style={{ fontVariantNumeric: "tabular-nums", color: "#9e7e3e" }}>{currentVolume}%</span>
+                          </label>
+                          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, flex: "1 1 240px", justifyContent: "flex-end" }}>
+                            <input
+                              id="ra-volume-slider"
+                              type="range"
+                              min={0}
+                              max={100}
+                              step={5}
+                              value={currentVolume}
+                              disabled={saving}
+                              onChange={(e) => setVolumeDraft(Number(e.currentTarget.value))}
+                              style={{ flex: "1 1 160px", maxWidth: 260, accentColor: "#0f172a", cursor: "pointer" }}
+                            />
+                            {volumeDirty && (
+                              <button
+                                type="button"
+                                className="cc-primary"
+                                disabled={saving}
+                                style={{ minHeight: 36, padding: "0 14px", fontSize: 12 }}
+                                onClick={() => {
+                                  const nextVol = currentVolume;
+                                  void applySetting(
+                                    { redAlertVolume: nextVol },
+                                    `Emergency siren volume set to ${nextVol}%.`,
+                                  ).then(() => setVolumeDraft(null));
+                                }}
+                              >
+                                Save Volume
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                          <div>
+                            <strong style={{ display: "block", fontSize: 13, color: "#0f172a" }}>
+                              Play Siren During Final 10 Seconds
+                            </strong>
+                            <small style={{ color: "#5f6e84", fontSize: 12 }}>
+                              When enabled, the escalating siren plays from 10s down to 0s followed by the shutdown tone. When off, only the session-closed shutdown tone plays.
+                            </small>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            className="st-switch"
+                            aria-checked={finalTenOnly}
+                            aria-label="Toggle siren during final 10 seconds"
+                            disabled={saving}
+                            onClick={() =>
+                              void applySetting(
+                                { redAlertFinalTenOnly: !finalTenOnly },
+                                finalTenOnly
+                                  ? "Countdown siren turned off; shutdown tone will still play at 0s."
+                                  : "Final 10-second countdown siren enabled.",
+                              )
+                            }
+                          >
+                            <span className="st-switch-thumb">
+                              {finalTenOnly && <IconCheck width={11} height={11} />}
+                            </span>
+                          </button>
+                        </div>
+
+                        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                          <small style={{ color: "#5f6e84", fontSize: 12 }}>
+                            Preview plays Warning (10–6s) → High Urgency (5–3s) → Critical (2–1s) → Shutdown (0s) at {currentVolume}% volume.
+                          </small>
+                          <button
+                            type="button"
+                            className="cc-secondary"
+                            style={{ minHeight: 40, padding: "0 16px", fontSize: 13, display: "inline-flex", alignItems: "center", gap: 8 }}
+                            onClick={() => {
+                              if (previewingSiren) {
+                                stopAllAlertAudio();
+                                setPreviewingSiren(false);
+                                return;
+                              }
+                              setPreviewingSiren(true);
+                              void previewEmergencySiren(currentVolume, () => {
+                                setPreviewingSiren(false);
+                              });
+                            }}
+                          >
+                            {previewingSiren ? (
+                              <>
+                                <Square width={14} height={14} aria-hidden="true" />
+                                <span>Stop Preview</span>
+                              </>
+                            ) : (
+                              <>
+                                <Volume2 width={15} height={15} aria-hidden="true" />
+                                <span>Preview Emergency Siren</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
