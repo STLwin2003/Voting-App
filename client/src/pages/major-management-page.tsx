@@ -21,7 +21,15 @@ import {
   setMajorActive,
   updateMajor,
 } from "../services/majors";
-import type { MajorBadgeStyle, ManagedMajor } from "../types/major-management";
+import {
+  getMajorBadgeColors,
+  getMajorBadgeStyle,
+  MAJOR_BADGE_COLORS,
+  normalizeMajorBadgeColor,
+  type MajorBadgeColor,
+} from "../lib/major-badge";
+import { CustomSelect } from "../components/ui/CustomSelect";
+import type { ManagedMajor } from "../types/major-management";
 
 function normalizeBibInput(raw: string): string {
   return raw.replace(/^#/, "").trim();
@@ -49,7 +57,7 @@ function MajorManagementContent({ canWrite }: { canWrite: boolean }) {
   const [editingMajor, setEditingMajor] = useState<ManagedMajor | undefined>();
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
-  const [badgeStyle, setBadgeStyle] = useState<MajorBadgeStyle>("gold");
+  const [badgeStyle, setBadgeStyle] = useState<MajorBadgeColor>("green");
   const [kingName, setKingName] = useState("");
   const [kingBib, setKingBib] = useState("");
   const [queenName, setQueenName] = useState("");
@@ -82,7 +90,7 @@ function MajorManagementContent({ canWrite }: { canWrite: boolean }) {
     setEditingMajor(undefined);
     setName("");
     setCode("");
-    setBadgeStyle("gold");
+    setBadgeStyle("green");
     setKingName("");
     setKingBib("");
     setQueenName("");
@@ -110,7 +118,7 @@ function MajorManagementContent({ canWrite }: { canWrite: boolean }) {
     setEditingMajor(major);
     setName(major.name);
     setCode(major.code);
-    setBadgeStyle(major.badgeStyle ?? "gold");
+    setBadgeStyle(normalizeMajorBadgeColor(major.badgeStyle));
     setKingName(major.kingCandidate?.name ?? "");
     setKingBib(major.kingCandidate ? `#${major.kingCandidate.bibNumber.replace(/^#/, "")}` : "");
     setQueenName(major.queenCandidate?.name ?? "");
@@ -144,15 +152,6 @@ function MajorManagementContent({ canWrite }: { canWrite: boolean }) {
     }
     if (hasAnyQueen && (!trimmedQueenName || !normalizedQueenBib)) {
       nextQueenError = "Enter both Queen name and badge number, or leave both empty to clear.";
-    }
-    if (
-      !nextKingError &&
-      !nextQueenError &&
-      normalizedKingBib &&
-      normalizedQueenBib &&
-      normalizedKingBib === normalizedQueenBib
-    ) {
-      nextQueenError = "King and Queen badge numbers must be different.";
     }
 
     setKingError(nextKingError);
@@ -253,21 +252,16 @@ function MajorManagementContent({ canWrite }: { canWrite: boolean }) {
             </section>
           ) : (
             <div className="cc-major-grid">
-              {majors.map((major) => {
-                const badgeCls =
-                  major.badgeStyle === "navy"
-                    ? "cc-code is-navy"
-                    : major.badgeStyle === "emerald"
-                      ? "cc-code is-emerald"
-                      : "cc-code";
-                return (
+              {majors.map((major) => (
                   <article
                     key={major.id}
                     className={`cc-major-card${editingMajor?.id === major.id ? " is-selected" : ""}`}
                   >
                     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                       <div className="cc-card-top">
-                        <span className={badgeCls}>{major.code}</span>
+                        <span className="cc-code" style={getMajorBadgeStyle(major.badgeStyle)}>
+                          {major.code}
+                        </span>
                         <button
                           type="button"
                           role="switch"
@@ -311,8 +305,7 @@ function MajorManagementContent({ canWrite }: { canWrite: boolean }) {
                       </div>
                     )}
                   </article>
-                );
-              })}
+              ))}
             </div>
           )}
 
@@ -345,15 +338,35 @@ function MajorManagementContent({ canWrite }: { canWrite: boolean }) {
                   </label>
 
                   <label>
-                    Badge Tag Style
-                    <select
+                    <span style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span>Badge Tag Color</span>
+                      <span
+                        className="cc-code"
+                        style={{
+                          padding: "2px 10px",
+                          fontSize: 11,
+                          ...getMajorBadgeStyle(badgeStyle),
+                        }}
+                      >
+                        {code.trim().toUpperCase() || "PREVIEW"}
+                      </span>
+                    </span>
+                    <CustomSelect
+                      aria-label="Badge Tag Color"
                       value={badgeStyle}
-                      onChange={(e) => setBadgeStyle(e.currentTarget.value as MajorBadgeStyle)}
-                    >
-                      <option value="gold">Champagne Gold</option>
-                      <option value="navy">Midnight Navy</option>
-                      <option value="emerald">Emerald Active</option>
-                    </select>
+                      onChange={(next) => setBadgeStyle(next as MajorBadgeColor)}
+                      options={MAJOR_BADGE_COLORS.map((opt) => {
+                        const meta = getMajorBadgeColors(opt.value);
+                        return {
+                          value: opt.value,
+                          label: opt.label,
+                          swatch: {
+                            backgroundColor: meta.background,
+                            border: meta.border,
+                          },
+                        };
+                      })}
+                    />
                   </label>
 
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

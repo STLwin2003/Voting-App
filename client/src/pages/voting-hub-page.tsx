@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -13,13 +13,17 @@ import {
   X,
 } from "lucide-react";
 import { PageTransition } from "../components/voter/PageTransition";
+import { RoyalBackground } from "../components/voter/RoyalBackground";
 import { fadeUpItem } from "../components/voter/motion";
+import { getCategoryTitles } from "../components/admin/result-utils";
+import { getMajorBadgeColors, getMajorBadgeStyle } from "../lib/major-badge";
+import { useRealtimeConnected } from "../realtime/socket";
 import {
   getAccessToken,
   getAuthenticatedUser,
   logoutSession,
 } from "../services/auth";
-import { useGetActiveMajorsQuery, useGetVoterSessionsQuery } from "../store/api";
+import { useGetActiveMajorsQuery, useGetVoterHubQuery } from "../store/api";
 
 function getRemainingSeconds(deadlineAt: string | null, now: number): number {
   if (!deadlineAt) return 0;
@@ -48,12 +52,18 @@ function VotingHubContent() {
   const [now, setNow] = useState(Date.now);
   const expiredSyncedRef = useRef<Set<string>>(new Set());
 
+  const realtimeConnected = useRealtimeConnected();
   const {
-    data: sessions = [],
+    data: voterHub,
     isLoading: loading,
     isError: apiUnavailable,
-    refetch: refetchVoterSessions,
-  } = useGetVoterSessionsQuery();
+    refetch: refetchVoterHub,
+  } = useGetVoterHubQuery(undefined, {
+    pollingInterval: realtimeConnected ? 0 : 10_000,
+    refetchOnMountOrArgChange: true,
+  });
+  const sessions = useMemo(() => voterHub?.sessions ?? [], [voterHub?.sessions]);
+  const hubEvents = useMemo(() => voterHub?.events ?? [], [voterHub?.events]);
   const { data: majors = [] } = useGetActiveMajorsQuery();
   const submittedIds = new Set(sessions.filter((s) => s.submitted).map((s) => s.id));
 
@@ -72,7 +82,7 @@ function VotingHubContent() {
       const timerId = window.setTimeout(() => {
         if (expiredSyncedRef.current.has(s.id)) return;
         expiredSyncedRef.current.add(s.id);
-        void refetchVoterSessions();
+        void refetchVoterHub();
       }, delayMs);
       timers.push(timerId);
     }
@@ -81,7 +91,7 @@ function VotingHubContent() {
         window.clearTimeout(timerId);
       }
     };
-  }, [sessions, refetchVoterSessions]);
+  }, [sessions, refetchVoterHub]);
 
   const isStaff = user?.role === "STAFF";
   const isAdmin = user?.role === "ADMIN" || user?.role === "SUPER_ADMIN";
@@ -90,8 +100,45 @@ function VotingHubContent() {
   );
   const majorSession = activeSessions.find((s) => s.electionMode === "BY_MAJOR");
   const wholeSession = activeSessions.find((s) => s.electionMode === "WHOLE");
-  const majorDone = majorSession ? submittedIds.has(majorSession.id) : false;
-  const wholeDone = wholeSession ? submittedIds.has(wholeSession.id) : false;
+  const majorEvent = hubEvents.find((e) => e.electionMode === "BY_MAJOR");
+  const wholeEvent = hubEvents.find((e) => e.electionMode === "WHOLE");
+  const majorTitles = getCategoryTitles(majorEvent ?? majorSession);
+  const majorCardTitle =
+    majorSession?.eventName || majorEvent?.eventName || "No Major Event";
+  const wholeCardTitle =
+    wholeSession?.eventName || wholeEvent?.eventName || "No Whole Event";
+  const majorDescription =
+    majorEvent?.description?.trim() ||
+    (majorSession || majorEvent
+      ? `Vote for your department's ${majorTitles.pair} candidates from the candidate list.`
+      : "No major voting event has been created yet.");
+  const wholeDescription =
+    wholeEvent?.description?.trim() ||
+    (wholeSession || wholeEvent
+      ? "Select the overall university King and Queen across all participating engineering majors."
+      : "No overall voting event has been created yet.");
+  const majorPaused =
+    !majorSession && majorEvent?.sessionStatus === "PAUSED";
+  const majorEnded =
+    !majorSession &&
+    !majorPaused &&
+    (majorEvent?.eventStatus === "COMPLETED" ||
+      majorEvent?.sessionStatus === "COMPLETED");
+  const wholePaused =
+    !wholeSession && wholeEvent?.sessionStatus === "PAUSED";
+  const wholeEnded =
+    !wholeSession &&
+    !wholePaused &&
+    (wholeEvent?.eventStatus === "COMPLETED" ||
+      wholeEvent?.sessionStatus === "COMPLETED");
+  const staffBlockedFromMajor =
+    isStaff && (majorEvent ? !majorEvent.eligible : !majorSession);
+  const majorDone = majorSession
+    ? submittedIds.has(majorSession.id)
+    : Boolean(majorEvent?.submitted);
+  const wholeDone = wholeSession
+    ? submittedIds.has(wholeSession.id)
+    : Boolean(wholeEvent?.submitted);
 
   const badgeIdentifier = isStaff
     ? [user?.departmentName, user?.position].filter(Boolean).join(" • ") ||
@@ -106,11 +153,12 @@ function VotingHubContent() {
   }
 
   return (
-    <PageTransition>
-      <div
-        className="min-h-screen bg-[#FAF9F5] flex flex-col justify-between px-4 sm:px-6 lg:px-8 py-6 sm:py-8"
-        style={{ fontFamily: "'Inter', system-ui, sans-serif" }}
-      >
+    <RoyalBackground>
+      <PageTransition>
+        <div
+          className="min-h-screen bg-transparent flex flex-col justify-between px-4 sm:px-6 lg:px-8 py-6 sm:py-8"
+          style={{ fontFamily: "'Inter', system-ui, sans-serif" }}
+        >
         <div className="w-full max-w-[420px] md:max-w-3xl lg:max-w-4xl mx-auto flex-1 flex flex-col">
           {/* Top Bar */}
           <header className="relative flex items-center justify-between gap-3 mb-8 sm:mb-10">
@@ -236,9 +284,11 @@ function VotingHubContent() {
               className="bg-white rounded-[22px] sm:rounded-[24px] border border-[#E6EAF0] shadow-[0_8px_28px_rgba(15,23,42,0.04)] hover:shadow-[0_12px_32px_rgba(15,23,42,0.07)] transition-shadow p-6 sm:p-7 flex flex-col"
             >
               <div className="flex items-center justify-between mb-3.5">
-                {isStaff ? (
+                {staffBlockedFromMajor ? (
                   <span className="inline-flex items-center px-3 py-1 rounded-full bg-[#EEF2F6] text-[#64748B] text-[12px] font-semibold">
-                    Students Only
+                    {majorEvent?.staffDepartment
+                      ? "Department Staff Only"
+                      : "Students Only"}
                   </span>
                 ) : majorDone ? (
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#DCFCE7] text-[#15803D] text-[12px] font-semibold">
@@ -250,6 +300,14 @@ function VotingHubContent() {
                     <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A]" />
                     Open Now
                   </span>
+                ) : majorPaused ? (
+                  <span className="inline-flex items-center px-3 py-1 rounded-full bg-[#FDF4DC] text-[#6B4E16] text-[12px] font-semibold">
+                    Paused
+                  </span>
+                ) : majorEnded ? (
+                  <span className="inline-flex items-center px-3 py-1 rounded-full bg-[#EEF2F6] text-[#64748B] text-[12px] font-semibold">
+                    Ended
+                  </span>
                 ) : (
                   <span className="inline-flex items-center px-3 py-1 rounded-full bg-[#EEF2F6] text-[#64748B] text-[12px] font-semibold">
                     {loading
@@ -260,7 +318,7 @@ function VotingHubContent() {
                   </span>
                 )}
 
-                {!isStaff && majorSession ? (
+                {!staffBlockedFromMajor && majorSession ? (
                   <Award
                     className="w-5 h-5 text-[#C5A059]"
                     strokeWidth={1.9}
@@ -274,14 +332,15 @@ function VotingHubContent() {
               </div>
 
               <h2 className="text-[19px] sm:text-[21px] font-bold text-[#0F172A] tracking-tight">
-                {majorSession?.eventName || "Major King & Queen"}
+                {loading && !majorSession && !majorEvent
+                  ? "Loading event…"
+                  : majorCardTitle}
               </h2>
               <p className="mt-2 text-[13.5px] sm:text-[14px] leading-relaxed text-[#64748B]">
-                Vote for your department&apos;s King and Queen representatives
-                from the candidate list.
+                {majorDescription}
               </p>
 
-              {!isStaff && majorSession?.deadlineAt && (
+              {!staffBlockedFromMajor && majorSession?.deadlineAt && (
                 <div className="mt-5 px-4 py-3 rounded-xl bg-[#FDF4DC] border border-[#E6CA8A] flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-[#6B4E16]">
                     <Timer className="w-4 h-4 shrink-0" strokeWidth={2} />
@@ -298,13 +357,15 @@ function VotingHubContent() {
               )}
 
               <div className="mt-5 md:mt-auto pt-4">
-                {isStaff ? (
+                {staffBlockedFromMajor ? (
                   <button
                     type="button"
                     disabled
                     className="w-full h-[50px] rounded-xl bg-[#F8FAFC] text-[#64748B] border border-[#E2E8F0] text-[14px] font-semibold cursor-not-allowed"
                   >
-                    Staff vote in Whole Mode only
+                    {majorEvent?.staffDepartment
+                      ? `${majorEvent.staffDepartment} staff only`
+                      : "Staff vote in Whole Mode only"}
                   </button>
                 ) : majorDone ? (
                   <button
@@ -331,9 +392,13 @@ function VotingHubContent() {
                     disabled
                     className="w-full h-[50px] rounded-xl bg-white text-[#64748B] border border-[#E2E8F0] text-[14px] font-semibold opacity-65 cursor-not-allowed"
                   >
-                    {wholeSession
-                      ? "Unavailable while Whole Mode is Active"
-                      : "Opens Soon"}
+                    {majorPaused
+                      ? "Paused"
+                      : majorEnded
+                        ? "Completed"
+                        : wholeSession
+                          ? "Unavailable while Whole Mode is Active"
+                          : "Opens Soon"}
                   </button>
                 )}
               </div>
@@ -358,9 +423,21 @@ function VotingHubContent() {
                     <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A]" />
                     Open Now
                   </span>
+                ) : wholePaused ? (
+                  <span className="inline-flex items-center px-3 py-1 rounded-full bg-[#FDF4DC] text-[#6B4E16] text-[12px] font-semibold">
+                    Paused
+                  </span>
+                ) : wholeEnded ? (
+                  <span className="inline-flex items-center px-3 py-1 rounded-full bg-[#EEF2F6] text-[#64748B] text-[12px] font-semibold">
+                    Ended
+                  </span>
                 ) : (
                   <span className="inline-flex items-center px-3 py-1 rounded-full bg-[#EEF2F6] text-[#64748B] text-[12px] font-semibold">
-                    {loading ? "Checking…" : "Upcoming"}
+                    {loading
+                      ? "Checking…"
+                      : majorSession
+                        ? "Inactive Mode"
+                        : "Upcoming"}
                   </span>
                 )}
 
@@ -378,11 +455,12 @@ function VotingHubContent() {
               </div>
 
               <h2 className="text-[19px] sm:text-[21px] font-bold text-[#0F172A] tracking-tight">
-                {wholeSession?.eventName || "The Whole King & Queen"}
+                {loading && !wholeSession && !wholeEvent
+                  ? "Loading event…"
+                  : wholeCardTitle}
               </h2>
               <p className="mt-2 text-[13.5px] sm:text-[14px] leading-relaxed text-[#64748B]">
-                Select the overall university King and Queen across all
-                participating engineering majors.
+                {wholeDescription}
               </p>
 
               {wholeSession?.deadlineAt && (
@@ -460,46 +538,68 @@ function VotingHubContent() {
                 exit={{ opacity: 0, scale: 0.96, y: 10 }}
                 transition={{ duration: 0.2 }}
                 onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-[400px] bg-white rounded-[24px] border border-[#E6EAF0] shadow-2xl p-6 space-y-4"
+                className="w-full max-w-[440px] bg-white rounded-[24px] border border-[#E6EAF0] shadow-2xl p-6 space-y-4"
               >
-                <div className="flex items-center justify-between gap-3">
-                  <h2
-                    className="text-[22px] font-bold text-[#0F172A]"
-                    style={{ fontFamily: "'Playfair Display', Georgia, serif" }}
-                  >
-                    Participating Majors
-                  </h2>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h2
+                      className="text-[22px] font-bold text-[#0F172A] leading-tight"
+                      style={{ fontFamily: "'Playfair Display', Georgia, serif" }}
+                    >
+                      Participating Majors
+                    </h2>
+                    {majors.length > 0 && (
+                      <p className="mt-1 text-[12.5px] font-medium text-[#64748B]">
+                        {majors.length} participating {majors.length === 1 ? "department" : "departments"}
+                      </p>
+                    )}
+                  </div>
                   <button
                     type="button"
                     aria-label="Close preview"
                     onClick={() => setPreviewOpen(false)}
-                    className="w-9 h-9 rounded-full bg-[#F8FAFC] hover:bg-[#EEF2F6] border border-[#E2E8F0] flex items-center justify-center text-[#0F172A] cursor-pointer"
+                    className="w-9 h-9 shrink-0 rounded-full bg-[#F8FAFC] hover:bg-[#EEF2F6] border border-[#E2E8F0] flex items-center justify-center text-[#0F172A] transition-colors cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
                 {majors.length === 0 ? (
-                  <p className="text-sm text-[#64748B]">
+                  <p className="text-sm text-[#64748B] py-4 text-center">
                     No active majors loaded yet.
                   </p>
                 ) : (
-                  <div className="space-y-2.5 max-h-[300px] overflow-y-auto pr-1">
-                    {majors.map((m) => (
-                      <div
-                        key={m.id}
-                        className="px-4 py-3 rounded-xl bg-[#F8FAFC] border border-[#E6EAF0] flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-[#0F172A]">
+                  <div className="vh-majors-scroll space-y-2.5 max-h-[360px] overflow-y-auto pr-1.5 -mr-1">
+                    {majors.map((m) => {
+                      const badgeMeta = getMajorBadgeColors(m.badgeStyle);
+                      const stripeColor =
+                        badgeMeta.color === "white"
+                          ? "#0f172a"
+                          : badgeMeta.color === "yellow"
+                            ? "#eab308"
+                            : badgeMeta.background;
+                      return (
+                        <div
+                          key={m.id}
+                          className="relative overflow-hidden pl-4 pr-3.5 py-3 rounded-2xl bg-white border border-[#E6EAF0] shadow-[0_2px_10px_rgba(15,23,42,0.03)] hover:border-[#CBD5E1] transition-colors flex items-center gap-3"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-0 top-2.5 bottom-2.5 w-[4px] rounded-r-full"
+                            style={{ backgroundColor: stripeColor }}
+                          />
+                          <span
+                            className="min-w-[60px] h-9 px-3 rounded-xl inline-flex items-center justify-center text-[12.5px] font-bold tracking-wide shrink-0 shadow-[0_1px_2px_rgba(15,23,42,0.08)]"
+                            style={getMajorBadgeStyle(m.badgeStyle)}
+                          >
                             {m.code}
-                          </p>
-                          <p className="text-xs text-[#64748B] truncate">
+                          </span>
+                          <p className="text-[13.5px] sm:text-[14px] font-semibold text-[#0F172A] leading-snug min-w-0">
                             {m.name}
                           </p>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
 
@@ -515,6 +615,7 @@ function VotingHubContent() {
           )}
         </AnimatePresence>
       </div>
-    </PageTransition>
+      </PageTransition>
+    </RoyalBackground>
   );
 }
