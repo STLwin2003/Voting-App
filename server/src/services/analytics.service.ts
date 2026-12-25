@@ -115,6 +115,7 @@ export async function buildDashboardSnapshot(filters: {
         bibNumber: s.bibNumber,
         majorId: s.majorId.toString(),
         majorName: m?.code ?? s.majorCode ?? s.majorName,
+        majorBadgeStyle: m?.badgeStyle ?? "green",
         category: s.category,
         votes: r.voteCount,
         rank: r.rank,
@@ -139,21 +140,26 @@ export async function buildDashboardSnapshot(filters: {
       ? Number(((participants / registeredStudents) * 100).toFixed(1))
       : null;
 
-  const toSessionSummary = (s: IVotingSession) => ({
-    id: s._id.toString(),
-    eventId: s.eventId.toString(),
-    eventName: eventMap.get(s.eventId.toString())?.name ?? "Event",
-    name: s.name,
-    type: (s.electionMode === "BY_MAJOR" ? "ROUND_1" : "ROUND_2") as "ROUND_1" | "ROUND_2",
-    electionMode: s.electionMode,
-    status: s.status,
-    durationSeconds: s.durationSeconds,
-    deadlineAt: s.deadlineAt ? s.deadlineAt.toISOString() : null,
-    remainingMs: s.remainingMs,
-    startedAt: s.startedAt,
-    completedAt: s.completedAt,
-    createdAt: s.createdAt.toISOString(),
-  });
+  const toSessionSummary = (s: IVotingSession) => {
+    const ev = eventMap.get(s.eventId.toString());
+    return {
+      id: s._id.toString(),
+      eventId: s.eventId.toString(),
+      eventName: ev?.name ?? "Event",
+      name: s.name,
+      type: (s.electionMode === "BY_MAJOR" ? "ROUND_1" : "ROUND_2") as "ROUND_1" | "ROUND_2",
+      electionMode: s.electionMode,
+      kingTitle: s.electionMode === "BY_MAJOR" ? (ev?.kingTitle ?? null) : null,
+      queenTitle: s.electionMode === "BY_MAJOR" ? (ev?.queenTitle ?? null) : null,
+      status: s.status,
+      durationSeconds: s.durationSeconds,
+      deadlineAt: s.deadlineAt ? s.deadlineAt.toISOString() : null,
+      remainingMs: s.remainingMs,
+      startedAt: s.startedAt,
+      completedAt: s.completedAt,
+      createdAt: s.createdAt.toISOString(),
+    };
+  };
 
   return {
     events: events.map((e) => ({ id: e._id.toString(), name: e.name, status: e.status, createdAt: e.createdAt })),
@@ -171,6 +177,7 @@ export async function buildDashboardSnapshot(filters: {
     votesByMajor: majors.map((m) => ({
       majorId: m._id.toString(),
       majorName: m.code,
+      badgeStyle: m.badgeStyle,
       votes: votesByMajorMap.get(m._id.toString()) ?? 0,
     })),
     leaderboard,

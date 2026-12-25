@@ -19,6 +19,8 @@ import { emitVotesUpdated } from "../realtime/socket.js";
 import {
   assertVoterEligibleForSession,
   isMongoDuplicateError,
+  isStaffAllowedForMajorEvent,
+  normalizeDepartmentKey,
   normalizeEmail,
   validateBallotSelection,
 } from "../services/election-rules.service.js";
@@ -38,8 +40,8 @@ import { HttpError } from "../utils/http-error.js";
 
 const ballotSchema = z
   .object({
-    kingContestantId: z.string().trim().min(1),
-    queenContestantId: z.string().trim().min(1),
+    kingContestantId: z.string().trim().min(1).optional(),
+    queenContestantId: z.string().trim().min(1).optional(),
     votingCode: z.string().trim().max(64).optional(),
   })
   .strict();
@@ -55,37 +57,53 @@ function eventRoundKey(eventId: mongoose.Types.ObjectId, roundNumber: number): s
   return `${eventId.toString()}:${roundNumber}`;
 }
 
+function resolveStaffCandidatesForMajorEvent<
+  T extends { majorId: mongoose.Types.ObjectId; majorCode: string; majorName: string },
+>(candidates: T[], eventStaffDepartment: string | null | undefined): T[] {
+  const uniqueMajorIds = new Set(candidates.map((c) => c.majorId.toString()));
+  if (uniqueMajorIds.size <= 1) return candidates;
+  const deptKey = normalizeDepartmentKey(eventStaffDepartment);
+  if (!deptKey) return candidates;
+  const matched = candidates.filter(
+    (c) =>
+      normalizeDepartmentKey(c.majorCode) === deptKey ||
+      normalizeDepartmentKey(c.majorName) === deptKey,
+  );
+  return matched.length > 0 ? matched : candidates;
+}
+
 export const listVoterSessions: RequestHandler = async (req, res) => {
   const now = new Date();
-  const filter: Record<string, unknown> = {
-    status: "RUNNING",
-    deadlineAt: { $gt: now },
-  };
-  if (req.mongoUser!.role === "STAFF") {
-    filter.electionMode = "WHOLE";
-  }
-  const sessions = await VotingSessionModel.find(filter).lean<IVotingSession[]>();
-  const eventIds = [...new Set(sessions.map((s) => s.eventId))];
   const voterOid = new mongoose.Types.ObjectId(req.mongoUser!.id);
-  const [events, myParticipations] = await Promise.all([
-    eventIds.length > 0
-      ? VotingEventModel.find({ _id: { $in: eventIds } }).lean<IVotingEvent[]>()
-      : Promise.resolve([]),
-    sessions.length > 0
-      ? ParticipationModel.find(
-          {
-            voterId: voterOid,
-            $or: [
-              { sessionId: { $in: sessions.map((s) => s._id) } },
-              { eventId: { $in: eventIds } },
-            ],
-          },
-          { sessionId: 1, eventId: 1, roundNumber: 1 },
-        ).lean()
-      : Promise.resolve([]),
+  const [nonArchivedEvents, nonCancelledSessions, settings] = await Promise.all([
+    VotingEventModel.find({ status: { $ne: "ARCHIVED" } })
+      .sort({ updatedAt: -1, createdAt: -1 })
+      .lean<IVotingEvent[]>(),
+    VotingSessionModel.find({ status: { $ne: "CANCELLED" } })
+      .sort({ updatedAt: -1, createdAt: -1 })
+      .lean<IVotingSession[]>(),
+    getOrCreateSettings(),
   ]);
-  const eventMap = new Map(events.map((e) => [e._id.toString(), e]));
-  for (const ev of events) {
+
+  const eventMap = new Map(nonArchivedEvents.map((e) => [e._id.toString(), e]));
+  const missingEventIds = [
+    ...new Set(
+      nonCancelledSessions
+        .filter((s) => s.status === "RUNNING" && s.deadlineAt && s.deadlineAt.getTime() > now.getTime())
+        .map((s) => s.eventId.toString())
+        .filter((id) => !eventMap.has(id)),
+    ),
+  ];
+  if (missingEventIds.length > 0) {
+    const extraEvents = await VotingEventModel.find({
+      _id: { $in: missingEventIds.map((id) => new mongoose.Types.ObjectId(id)) },
+    }).lean<IVotingEvent[]>();
+    for (const ev of extraEvents) {
+      eventMap.set(ev._id.toString(), ev);
+    }
+  }
+
+  for (const ev of [...eventMap.values()]) {
     if (
       (ev.status === "DRAFT" || ev.status === "ACTIVE") &&
       ev.endDate &&
@@ -98,18 +116,154 @@ export const listVoterSessions: RequestHandler = async (req, res) => {
       eventMap.set(ev._id.toString(), { ...ev, status: "COMPLETED" });
     }
   }
-  const activeSessions = sessions.filter((s) => {
+
+  const allEvents = [...eventMap.values()].filter((ev) => ev.status !== "ARCHIVED");
+  const isEligibleForEvent = (ev: IVotingEvent) => {
+    if (req.mongoUser!.role === "STAFF" && ev.electionMode === "BY_MAJOR") {
+      return isStaffAllowedForMajorEvent(req.mongoUser!.departmentName, ev.staffDepartment);
+    }
+    return true;
+  };
+
+  const runningSessions = nonCancelledSessions.filter(
+    (s) => s.status === "RUNNING" && s.deadlineAt && s.deadlineAt.getTime() > now.getTime(),
+  );
+  const activeSessions = runningSessions.filter((s) => {
     const ev = eventMap.get(s.eventId.toString());
-    return ev ? isEventWithinWindow(ev, now) : false;
+    if (!ev || !isEventWithinWindow(ev, now)) return false;
+    return isEligibleForEvent(ev);
   });
+
+  const relevantSessionIds = nonCancelledSessions.map((s) => s._id);
+  const relevantEventIds = allEvents.map((e) => e._id);
+  const myParticipations =
+    relevantSessionIds.length > 0 || relevantEventIds.length > 0
+      ? await ParticipationModel.find(
+          {
+            voterId: voterOid,
+            $or: [
+              ...(relevantSessionIds.length > 0 ? [{ sessionId: { $in: relevantSessionIds } }] : []),
+              ...(relevantEventIds.length > 0 ? [{ eventId: { $in: relevantEventIds } }] : []),
+            ],
+          },
+          { sessionId: 1, eventId: 1, roundNumber: 1 },
+        ).lean()
+      : [];
+
   const submittedSessionIds = new Set(myParticipations.map((p) => p.sessionId.toString()));
   const submittedEventRounds = new Set(
     myParticipations
       .filter((p) => p.eventId)
       .map((p) => eventRoundKey(p.eventId!, p.roundNumber ?? 1)),
   );
+  const isSubmitted = (ev: IVotingEvent, sess: IVotingSession | null) => {
+    if (sess && submittedSessionIds.has(sess._id.toString())) return true;
+    const roundNumber = sess?.roundNumber ?? ev.currentRound ?? 1;
+    return submittedEventRounds.has(eventRoundKey(ev._id, roundNumber));
+  };
+
+  const sessionsByEvent = new Map<string, IVotingSession[]>();
+  for (const s of nonCancelledSessions) {
+    const key = s.eventId.toString();
+    const list = sessionsByEvent.get(key) ?? [];
+    list.push(s);
+    sessionsByEvent.set(key, list);
+  }
+
+  const pickPrimarySessionForEvent = (ev: IVotingEvent): IVotingSession | null => {
+    const list = sessionsByEvent.get(ev._id.toString()) ?? [];
+    return (
+      list.find((s) => s.status === "RUNNING" && s.deadlineAt && s.deadlineAt.getTime() > now.getTime()) ??
+      list.find((s) => s.status === "PAUSED") ??
+      list.find((s) => s.status === "READY") ??
+      list.find((s) => s.status === "DRAFT") ??
+      list[0] ??
+      null
+    );
+  };
+
+  const pickHubSummary = (mode: "BY_MAJOR" | "WHOLE") => {
+    const toSummary = (ev: IVotingEvent, sess: IVotingSession | null) => {
+      const eligible = isEligibleForEvent(ev);
+      return {
+        eventId: ev._id.toString(),
+        eventName: ev.name,
+        description: ev.description ?? null,
+        electionMode: ev.electionMode,
+        kingTitle: ev.electionMode === "BY_MAJOR" ? (ev.kingTitle ?? null) : null,
+        queenTitle: ev.electionMode === "BY_MAJOR" ? (ev.queenTitle ?? null) : null,
+        eventStatus: ev.status,
+        sessionId: sess ? sess._id.toString() : null,
+        sessionName: sess?.name ?? null,
+        sessionStatus: sess?.status ?? null,
+        staffDepartment: ev.electionMode === "BY_MAJOR" ? (ev.staffDepartment ?? null) : null,
+        deadlineAt: sess?.deadlineAt ? sess.deadlineAt.toISOString() : null,
+        eligible,
+        submitted: isSubmitted(ev, sess),
+      };
+    };
+
+    const eligibleRunning = activeSessions.find((s) => s.electionMode === mode);
+    if (eligibleRunning) {
+      const ev = eventMap.get(eligibleRunning.eventId.toString());
+      if (ev) return toSummary(ev, eligibleRunning);
+    }
+
+    const anyRunning = runningSessions.find((s) => {
+      const ev = eventMap.get(s.eventId.toString());
+      return s.electionMode === mode && ev && isEventWithinWindow(ev, now);
+    });
+    if (anyRunning) {
+      const ev = eventMap.get(anyRunning.eventId.toString());
+      if (ev) return toSummary(ev, anyRunning);
+    }
+
+    const paused = nonCancelledSessions.find((s) => {
+      const ev = eventMap.get(s.eventId.toString());
+      return (
+        s.electionMode === mode &&
+        s.status === "PAUSED" &&
+        ev &&
+        ev.status !== "COMPLETED" &&
+        ev.status !== "ARCHIVED"
+      );
+    });
+    if (paused) {
+      const ev = eventMap.get(paused.eventId.toString());
+      if (ev) return toSummary(ev, paused);
+    }
+
+    const modeEvents = allEvents.filter((e) => e.electionMode === mode);
+    const upcomingEvent = modeEvents.find((ev) => {
+      if (ev.status !== "DRAFT" && ev.status !== "ACTIVE") return false;
+      if (ev.endDate && new Date(ev.endDate).getTime() <= now.getTime()) return false;
+      const primary = pickPrimarySessionForEvent(ev);
+      return !primary || primary.status === "DRAFT" || primary.status === "READY";
+    });
+    if (upcomingEvent) {
+      return toSummary(upcomingEvent, pickPrimarySessionForEvent(upcomingEvent));
+    }
+
+    const latestEvent = modeEvents[0];
+    if (latestEvent) {
+      return toSummary(latestEvent, pickPrimarySessionForEvent(latestEvent));
+    }
+    return null;
+  };
+
+  const hubEvents = (["BY_MAJOR", "WHOLE"] as const)
+    .map((mode) => pickHubSummary(mode))
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
   res.json({
     success: true,
+    serverTime: now.toISOString(),
+    alertConfig: {
+      enabled: settings.redAlertSoundEnabled ?? true,
+      volume: settings.redAlertVolume ?? 70,
+      finalTenOnly: settings.redAlertFinalTenOnly ?? true,
+    },
+    events: hubEvents,
     sessions: activeSessions.map((s) => {
       const roundNumber = s.roundNumber ?? 1;
       const submitted =
@@ -121,7 +275,19 @@ export const listVoterSessions: RequestHandler = async (req, res) => {
         eventName: eventMap.get(s.eventId.toString())?.name ?? "Event",
         name: s.name,
         electionMode: s.electionMode,
+        kingTitle:
+          s.electionMode === "BY_MAJOR"
+            ? (eventMap.get(s.eventId.toString())?.kingTitle ?? null)
+            : null,
+        queenTitle:
+          s.electionMode === "BY_MAJOR"
+            ? (eventMap.get(s.eventId.toString())?.queenTitle ?? null)
+            : null,
         sessionInputType: s.electionMode === "WHOLE" ? "MAJOR_SELECTION" : "CANDIDATE_LIST",
+        staffDepartment:
+          s.electionMode === "BY_MAJOR"
+            ? (eventMap.get(s.eventId.toString())?.staffDepartment ?? null)
+            : null,
         deadlineAt: s.deadlineAt ? s.deadlineAt.toISOString() : null,
         submitted,
       };
@@ -140,15 +306,37 @@ export const listVoterCandidates: RequestHandler = async (req, res) => {
   ) {
     throw new HttpError(409, "Voting session is not currently open");
   }
-  assertVoterEligibleForSession(req.mongoUser!.role, session.electionMode);
+  const parentEvent =
+    req.mongoUser!.role === "STAFF" && session.electionMode === "BY_MAJOR"
+      ? await VotingEventModel.findById(session.eventId).lean<IVotingEvent | null>()
+      : null;
+  assertVoterEligibleForSession(req.mongoUser!.role, session.electionMode, {
+    staffDepartment: req.mongoUser!.departmentName,
+    eventStaffDepartment: parentEvent?.staffDepartment ?? null,
+  });
   const voterMajorId = req.mongoUser!.majorId;
-  if (session.electionMode === "BY_MAJOR" && !voterMajorId) {
+  const isStaffMajorVote = req.mongoUser!.role === "STAFF" && session.electionMode === "BY_MAJOR";
+  if (session.electionMode === "BY_MAJOR" && !isStaffMajorVote && !voterMajorId) {
     throw new HttpError(403, "Voter must be assigned to a major to vote in BY_MAJOR mode");
   }
   const filtered =
     session.electionMode === "BY_MAJOR"
-      ? session.candidateSnapshots.filter((c) => c.majorId.toString() === voterMajorId)
+      ? isStaffMajorVote
+        ? resolveStaffCandidatesForMajorEvent(
+            session.candidateSnapshots,
+            parentEvent?.staffDepartment,
+          )
+        : session.candidateSnapshots.filter((c) => c.majorId.toString() === voterMajorId)
       : session.candidateSnapshots;
+  const majorIds = [...new Set(filtered.map((c) => c.majorId))];
+  const majors =
+    majorIds.length > 0
+      ? await MajorModel.find(
+          { _id: { $in: majorIds } },
+          { badgeStyle: 1 },
+        ).lean<Array<Pick<IMajor, "_id" | "badgeStyle">>>()
+      : [];
+  const majorStyleMap = new Map(majors.map((m) => [m._id.toString(), m.badgeStyle]));
   res.json({
     success: true,
     candidates: filtered.map((c) => ({
@@ -158,6 +346,7 @@ export const listVoterCandidates: RequestHandler = async (req, res) => {
       name: c.name,
       majorId: c.majorId.toString(),
       majorName: c.majorCode || c.majorName,
+      majorBadgeStyle: majorStyleMap.get(c.majorId.toString()) ?? "green",
       category: c.category,
     })),
   });
@@ -167,7 +356,14 @@ export const getVoterParticipation: RequestHandler = async (req, res) => {
   const sessionOid = requireOid(req.params.sessionId, "session ID");
   const session = await VotingSessionModel.findById(sessionOid).lean<IVotingSession | null>();
   if (!session) throw new HttpError(404, "Voting session not found");
-  assertVoterEligibleForSession(req.mongoUser!.role, session.electionMode);
+  const parentEvent =
+    req.mongoUser!.role === "STAFF" && session.electionMode === "BY_MAJOR"
+      ? await VotingEventModel.findById(session.eventId).lean<IVotingEvent | null>()
+      : null;
+  assertVoterEligibleForSession(req.mongoUser!.role, session.electionMode, {
+    staffDepartment: req.mongoUser!.departmentName,
+    eventStaffDepartment: parentEvent?.staffDepartment ?? null,
+  });
   const roundNumber = session.roundNumber ?? 1;
   const voterOid = new mongoose.Types.ObjectId(req.mongoUser!.id);
   const [participation, codeUsage] = await Promise.all([
@@ -216,14 +412,42 @@ export const submitBallot: RequestHandler = async (req, res) => {
   }
 
   const voter = req.mongoUser!;
-  assertVoterEligibleForSession(voter.role, session.electionMode);
+  const eventOid = session.eventId;
+  const parentEvent = await VotingEventModel.findById(eventOid).lean<IVotingEvent | null>();
+  if (!parentEvent) {
+    throw new HttpError(404, "Associated voting event not found");
+  }
+  assertVoterEligibleForSession(voter.role, session.electionMode, {
+    staffDepartment: voter.departmentName,
+    eventStaffDepartment: parentEvent.staffDepartment ?? null,
+  });
+
+  const isStaffMajorVote = voter.role === "STAFF" && session.electionMode === "BY_MAJOR";
+  const ballotPool = isStaffMajorVote
+    ? resolveStaffCandidatesForMajorEvent(
+        session.candidateSnapshots,
+        parentEvent.staffDepartment,
+      )
+    : session.candidateSnapshots;
+
+  const customKingTitle =
+    session.electionMode === "BY_MAJOR" ? (parentEvent.kingTitle?.trim() || "") : "";
+  const customQueenTitle =
+    session.electionMode === "BY_MAJOR" ? (parentEvent.queenTitle?.trim() || "") : "";
+  const isSingleTitle =
+    session.electionMode === "BY_MAJOR" &&
+    Boolean(customKingTitle) !== Boolean(customQueenTitle);
 
   const validated = validateBallotSelection({
     mode: session.electionMode,
     voterMajorId: voter.majorId,
-    kingContestantId: parsed.data.kingContestantId,
-    queenContestantId: parsed.data.queenContestantId,
-    candidates: session.candidateSnapshots.map((c) => ({
+    allowStaffByDepartment: isStaffMajorVote,
+    singleTitle: isSingleTitle,
+    requireKing: !isSingleTitle,
+    requireQueen: !isSingleTitle,
+    kingContestantId: parsed.data.kingContestantId ?? null,
+    queenContestantId: parsed.data.queenContestantId ?? null,
+    candidates: ballotPool.map((c) => ({
       contestantId: c.contestantId.toString(),
       majorId: c.majorId.toString(),
       majorName: c.majorName,
@@ -233,26 +457,23 @@ export const submitBallot: RequestHandler = async (req, res) => {
     })),
   });
 
-  if (!voter.email) {
+  const isStudent = voter.role === "STUDENT";
+  if (isStudent && !voter.email) {
     throw new HttpError(403, "Voter account must have an email address to submit a ballot");
   }
 
-  const isStudent = voter.role === "STUDENT";
   const rawVotingCode = parsed.data.votingCode?.trim() ?? "";
   if (isStudent && !rawVotingCode) {
     throw new HttpError(400, "Enter your assigned voting code to confirm your vote");
   }
 
   const voterOid = new mongoose.Types.ObjectId(voter.id);
-  const voterEmailNormalized = normalizeEmail(voter.email);
-  const eventOid = session.eventId;
+  const voterEmailNormalized = voter.email
+    ? normalizeEmail(voter.email)
+    : `staff:${voter.id.toLowerCase()}`;
   const roundNumber = session.roundNumber ?? 1;
   const acceptedAt = new Date();
 
-  const parentEvent = await VotingEventModel.findById(eventOid).lean<IVotingEvent | null>();
-  if (!parentEvent) {
-    throw new HttpError(404, "Associated voting event not found");
-  }
   if (parentEvent.endDate && new Date(parentEvent.endDate).getTime() <= acceptedAt.getTime()) {
     await completeEventAndPurgeCodes(parentEvent._id, {
       now: acceptedAt,
@@ -423,10 +644,10 @@ export const submitBallot: RequestHandler = async (req, res) => {
       sessionId: session._id,
       electionMode: session.electionMode,
       scopeMajorId: validated.scopeMajorId ? new mongoose.Types.ObjectId(validated.scopeMajorId) : null,
-      kingContestantId: new mongoose.Types.ObjectId(validated.king.contestantId),
-      queenContestantId: new mongoose.Types.ObjectId(validated.queen.contestantId),
-      kingMajorId: new mongoose.Types.ObjectId(validated.king.majorId),
-      queenMajorId: new mongoose.Types.ObjectId(validated.queen.majorId),
+      kingContestantId: validated.king ? new mongoose.Types.ObjectId(validated.king.contestantId) : null,
+      queenContestantId: validated.queen ? new mongoose.Types.ObjectId(validated.queen.contestantId) : null,
+      kingMajorId: validated.king ? new mongoose.Types.ObjectId(validated.king.majorId) : null,
+      queenMajorId: validated.queen ? new mongoose.Types.ObjectId(validated.queen.majorId) : null,
     };
 
     let createdBallotId: mongoose.Types.ObjectId | null = null;
@@ -462,12 +683,12 @@ export const submitBallot: RequestHandler = async (req, res) => {
       majorId: voter.majorId ? new mongoose.Types.ObjectId(voter.majorId) : null,
       majorCode: voterMajor?.code ?? voter.departmentName ?? null,
       majorName: voterMajor?.name ?? voter.departmentName ?? null,
-      kingContestantId: new mongoose.Types.ObjectId(validated.king.contestantId),
-      kingCandidateName: validated.king.name,
-      kingBibNumber: validated.king.bibNumber,
-      queenContestantId: new mongoose.Types.ObjectId(validated.queen.contestantId),
-      queenCandidateName: validated.queen.name,
-      queenBibNumber: validated.queen.bibNumber,
+      kingContestantId: validated.king ? new mongoose.Types.ObjectId(validated.king.contestantId) : null,
+      kingCandidateName: validated.king?.name ?? null,
+      kingBibNumber: validated.king?.bibNumber ?? null,
+      queenContestantId: validated.queen ? new mongoose.Types.ObjectId(validated.queen.contestantId) : null,
+      queenCandidateName: validated.queen?.name ?? null,
+      queenBibNumber: validated.queen?.bibNumber ?? null,
       votedAt: acceptedAt,
     };
 

@@ -146,6 +146,82 @@ describe("MongoDB unified election rules", () => {
     ).toBeNull();
   });
 
+  it("allows either one Boy or one Girl candidate on a single-title BY_MAJOR ballot", () => {
+    const candidates = [
+      { contestantId: "k1", majorId: "m1", majorName: "CEIT", category: "KING" as const, bibNumber: "1", name: "Htet Aung" },
+      { contestantId: "q1", majorId: "m1", majorName: "CEIT", category: "QUEEN" as const, bibNumber: "1", name: "Hsu Myat" },
+      { contestantId: "q2", majorId: "m2", majorName: "EC", category: "QUEEN" as const, bibNumber: "2", name: "May Thu" },
+    ];
+
+    expect(
+      validateBallotSelection({
+        mode: "BY_MAJOR",
+        voterMajorId: "m1",
+        singleTitle: true,
+        kingContestantId: "k1",
+        candidates,
+      }),
+    ).toEqual({
+      king: candidates[0],
+      queen: null,
+      scopeMajorId: "m1",
+    });
+
+    expect(
+      validateBallotSelection({
+        mode: "BY_MAJOR",
+        voterMajorId: "m1",
+        singleTitle: true,
+        queenContestantId: "q1",
+        candidates,
+      }),
+    ).toEqual({
+      king: null,
+      queen: candidates[1],
+      scopeMajorId: "m1",
+    });
+
+    expect(() =>
+      validateBallotSelection({
+        mode: "BY_MAJOR",
+        voterMajorId: "m1",
+        singleTitle: true,
+        candidates,
+      }),
+    ).toThrow(/select one candidate/i);
+
+    expect(() =>
+      validateBallotSelection({
+        mode: "BY_MAJOR",
+        voterMajorId: "m1",
+        singleTitle: true,
+        kingContestantId: "k1",
+        queenContestantId: "q1",
+        candidates,
+      }),
+    ).toThrow(/only one candidate/i);
+
+    expect(() =>
+      validateBallotSelection({
+        mode: "BY_MAJOR",
+        voterMajorId: "m1",
+        singleTitle: true,
+        queenContestantId: "q2",
+        candidates,
+      }),
+    ).toThrow(/own major/i);
+
+    expect(() =>
+      validateBallotSelection({
+        mode: "BY_MAJOR",
+        voterMajorId: "m1",
+        singleTitle: true,
+        kingContestantId: "q1",
+        candidates,
+      }),
+    ).toThrow(/not eligible/i);
+  });
+
   it("applies competition ranking and SUPER_ADMIN tie override rules", () => {
     const ranked = rankCandidates([
       { contestantId: "a", bibNumber: "01", voteCount: 10 },
@@ -207,6 +283,18 @@ describe("MongoDB unified election rules", () => {
     expect(() => assertVoterEligibleForSession("STUDENT", "WHOLE")).not.toThrow();
     expect(() => assertVoterEligibleForSession("STAFF", "WHOLE")).not.toThrow();
     expect(() => assertVoterEligibleForSession("STAFF", "BY_MAJOR")).toThrow(/WHOLE mode only/);
+    expect(() =>
+      assertVoterEligibleForSession("STAFF", "BY_MAJOR", {
+        staffDepartment: "Computer Engineering and Information Technology",
+        eventStaffDepartment: "computer engineering and information technology",
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertVoterEligibleForSession("STAFF", "BY_MAJOR", {
+        staffDepartment: "Civil Engineering",
+        eventStaffDepartment: "Computer Engineering and Information Technology",
+      }),
+    ).toThrow(/selected department/i);
     expect(() => assertVoterEligibleForSession("ADMIN", "WHOLE")).toThrow(/student and staff/i);
   });
 
@@ -302,7 +390,7 @@ describe("MongoDB unified election rules", () => {
         name: "Dr. Aye Aye",
         departmentName: "Computer Engineering",
       }).success,
-    ).toBe(false);
+    ).toBe(true);
 
     expect(
       createUserSchema.safeParse({
@@ -535,22 +623,23 @@ describe("MongoDB unified election rules", () => {
         majorMap,
       ),
     ).toThrow(/more than once/i);
-    expect(() =>
-      buildWholeMajorSnapshotsFromMap(
-        [
-          {
-            majorId: itId.toString(),
-            king: { name: "A", bibNumber: "1" },
-            queen: { name: "B", bibNumber: "1" },
-          },
-          {
-            majorId: ecId.toString(),
-            king: { name: "C", bibNumber: "1" },
-            queen: { name: "D", bibNumber: "2" },
-          },
-        ],
-        majorMap,
-      ),
-    ).toThrow(/Duplicate King contestant number/i);
+    const sharedBibSnaps = buildWholeMajorSnapshotsFromMap(
+      [
+        {
+          majorId: itId.toString(),
+          king: { name: "A", bibNumber: "12" },
+          queen: { name: "B", bibNumber: "19" },
+        },
+        {
+          majorId: ecId.toString(),
+          king: { name: "C", bibNumber: "12" },
+          queen: { name: "D", bibNumber: "19" },
+        },
+      ],
+      majorMap,
+    );
+    expect(sharedBibSnaps).toHaveLength(4);
+    expect(sharedBibSnaps.filter((s) => s.category === "KING").map((s) => s.bibNumber)).toEqual(["12", "12"]);
+    expect(sharedBibSnaps.filter((s) => s.category === "QUEEN").map((s) => s.bibNumber)).toEqual(["19", "19"]);
   });
 });

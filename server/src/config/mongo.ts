@@ -153,6 +153,32 @@ async function migrateLegacyVotingCodeIndexes(): Promise<void> {
   }
 }
 
+async function migrateLegacyContestantIndexes(): Promise<void> {
+  const db = mongoose.connection.db;
+  if (!db) return;
+  try {
+    const contestants = db.collection("contestants");
+    const indexes = await contestants.indexes();
+    const legacyBibUnique = indexes.find(
+      (idx) => idx.name === "bibNumber_1" && idx.unique === true,
+    );
+    if (legacyBibUnique) {
+      await contestants.dropIndex("bibNumber_1");
+      console.info(
+        "Dropped legacy contestants.bibNumber_1 unique index for per-major/category uniqueness",
+      );
+    }
+  } catch (error: unknown) {
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? error.code
+        : undefined;
+    if (code !== 26 && code !== 27) {
+      console.warn("Could not migrate legacy contestants indexes:", error);
+    }
+  }
+}
+
 export async function connectMongo(
   source: NodeJS.ProcessEnv = process.env,
 ): Promise<typeof mongoose> {
@@ -168,6 +194,7 @@ export async function connectMongo(
     .then(async (conn) => {
       await migrateLegacyUserIndexes();
       await migrateLegacyVotingCodeIndexes();
+      await migrateLegacyContestantIndexes();
       return conn;
     })
     .catch((error: unknown) => {

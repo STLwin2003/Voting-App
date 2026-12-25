@@ -14,6 +14,7 @@ export const getDashboard: RequestHandler = async (req, res) => {
     ...(category ? { category } : {}),
   });
   res.json({
+    serverTime: new Date().toISOString(),
     events: snap.events.map(({ id, name }) => ({ id, name })),
     sessions: snap.sessions,
     selectedSession: snap.selectedSession,

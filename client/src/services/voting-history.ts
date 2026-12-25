@@ -10,12 +10,12 @@ export interface VotingHistoryRow {
   majorId: string | null;
   majorCode: string | null;
   majorName: string | null;
-  kingContestantId: string;
-  kingCandidateName: string;
-  kingBibNumber: string;
-  queenContestantId: string;
-  queenCandidateName: string;
-  queenBibNumber: string;
+  kingContestantId: string | null;
+  kingCandidateName: string | null;
+  kingBibNumber: string | null;
+  queenContestantId: string | null;
+  queenCandidateName: string | null;
+  queenBibNumber: string | null;
   sessionId: string;
   eventId: string;
   roundNumber: number;
@@ -30,16 +30,36 @@ export interface VotingHistoryPagination {
   totalPages: number;
 }
 
+export interface VotingHistoryFilterOptions {
+  years: string[];
+  hasUnknownYear: boolean;
+  majors: string[];
+}
+
 export const VOTING_HISTORY_PAGE_SIZE = 20;
 
 export async function listVotingHistory(params: {
   search?: string;
+  voterRole?: "ALL" | "STUDENT" | "STAFF";
+  year?: string;
+  major?: string;
+  electionMode?: "ALL" | "BY_MAJOR" | "WHOLE";
   page?: number;
   limit?: number;
-} = {}): Promise<{ history: VotingHistoryRow[]; pagination: VotingHistoryPagination }> {
+} = {}): Promise<{
+  history: VotingHistoryRow[];
+  filters: VotingHistoryFilterOptions;
+  pagination: VotingHistoryPagination;
+}> {
   if (!getAccessToken()) throw new Error("Sign in to continue");
   const query = new URLSearchParams();
   if (params.search?.trim()) query.set("search", params.search.trim());
+  if (params.voterRole && params.voterRole !== "ALL") query.set("voterRole", params.voterRole);
+  if (params.year && params.year !== "ALL") query.set("year", params.year);
+  if (params.major && params.major !== "ALL") query.set("major", params.major);
+  if (params.electionMode && params.electionMode !== "ALL") {
+    query.set("electionMode", params.electionMode);
+  }
   query.set("page", String(params.page ?? 1));
   query.set("limit", String(params.limit ?? VOTING_HISTORY_PAGE_SIZE));
 
@@ -53,8 +73,14 @@ export async function listVotingHistory(params: {
     throw new Error(message);
   }
   const data = (body ?? {}) as Record<string, unknown>;
+  const rawFilters = (data.filters ?? {}) as Partial<VotingHistoryFilterOptions>;
   return {
     history: Array.isArray(data.history) ? (data.history as VotingHistoryRow[]) : [],
+    filters: {
+      years: Array.isArray(rawFilters.years) ? rawFilters.years : [],
+      hasUnknownYear: Boolean(rawFilters.hasUnknownYear),
+      majors: Array.isArray(rawFilters.majors) ? rawFilters.majors : [],
+    },
     pagination: (data.pagination as VotingHistoryPagination | undefined) ?? {
       page: params.page ?? 1,
       limit: params.limit ?? VOTING_HISTORY_PAGE_SIZE,

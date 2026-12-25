@@ -1,4 +1,5 @@
 import { config } from "../lib/config";
+import type { MajorBadgeStyle } from "../lib/major-badge";
 import { authorizedFetch, getAccessToken } from "./auth";
 
 export type ElectionMode = "WHOLE" | "BY_MAJOR";
@@ -61,6 +62,9 @@ export interface UnifiedEvent {
   status: string;
   electionMode: ElectionMode;
   sessionInputType?: "MAJOR_SELECTION" | "CANDIDATE_LIST";
+  kingTitle?: string | null;
+  queenTitle?: string | null;
+  staffDepartment?: string | null;
   kingMinBib: number | null;
   kingMaxBib: number | null;
   queenMinBib: number | null;
@@ -105,6 +109,7 @@ export interface UnifiedCandidate {
   name: string;
   majorId: string;
   majorName: string;
+  majorBadgeStyle?: MajorBadgeStyle;
   category: ContestantCategory;
 }
 
@@ -142,13 +147,46 @@ export interface MajorEventCsvPreview {
   rows: MajorEventPreviewRow[];
 }
 
+export interface VoterAlertConfig {
+  enabled: boolean;
+  volume: number;
+  finalTenOnly: boolean;
+}
+
+export interface VoterEventSummary {
+  eventId: string;
+  eventName: string;
+  description: string | null;
+  electionMode: ElectionMode;
+  kingTitle: string | null;
+  queenTitle: string | null;
+  eventStatus: string;
+  sessionId: string | null;
+  sessionName: string | null;
+  sessionStatus: string | null;
+  staffDepartment: string | null;
+  deadlineAt: string | null;
+  eligible: boolean;
+  submitted: boolean;
+}
+
+export interface VoterSessionsPayload {
+  sessions: VoterUnifiedSession[];
+  events?: VoterEventSummary[];
+  serverTime?: string;
+  alertConfig?: VoterAlertConfig;
+}
+
 export interface VoterUnifiedSession {
   id: string;
   eventId: string;
   eventName: string;
   name: string;
   electionMode: ElectionMode;
+  kingTitle?: string | null;
+  queenTitle?: string | null;
   sessionInputType?: "MAJOR_SELECTION" | "CANDIDATE_LIST";
+  staffDepartment?: string | null;
   deadlineAt: string | null;
   submitted?: boolean;
 }
@@ -186,6 +224,8 @@ export interface UnifiedResultsResponse {
     eventName: string;
     name: string;
     electionMode: ElectionMode;
+    kingTitle?: string | null;
+    queenTitle?: string | null;
     status: string;
     deadlineAt: string | null;
     remainingMs: number | null;
@@ -228,6 +268,9 @@ export const unifiedElectionApi = {
     description: string | null;
     electionMode: ElectionMode;
     sessionInputType?: "MAJOR_SELECTION" | "CANDIDATE_LIST";
+    kingTitle?: string | null;
+    queenTitle?: string | null;
+    staffDepartment?: string | null;
     kingMinBib?: number | null;
     kingMaxBib?: number | null;
     queenMinBib?: number | null;
@@ -246,6 +289,9 @@ export const unifiedElectionApi = {
       name?: string;
       description?: string | null;
       electionMode?: ElectionMode;
+      kingTitle?: string | null;
+      queenTitle?: string | null;
+      staffDepartment?: string | null;
       kingMinBib?: number | null;
       kingMaxBib?: number | null;
       queenMinBib?: number | null;
@@ -358,6 +404,17 @@ export const unifiedElectionApi = {
   async voterSessions(): Promise<VoterUnifiedSession[]> {
     return (await request("/voter/sessions")).sessions as VoterUnifiedSession[];
   },
+  async voterSessionsWithMeta(): Promise<VoterSessionsPayload> {
+    const res = await request("/voter/sessions");
+    return {
+      sessions: (res.sessions ?? []) as VoterUnifiedSession[],
+      serverTime: typeof res.serverTime === "string" ? res.serverTime : undefined,
+      alertConfig:
+        res.alertConfig && typeof res.alertConfig === "object"
+          ? (res.alertConfig as VoterAlertConfig)
+          : undefined,
+    };
+  },
   async voterCandidates(sessionId: string): Promise<UnifiedCandidate[]> {
     return (await request(`/voter/sessions/${encodeURIComponent(sessionId)}/candidates`))
       .candidates as UnifiedCandidate[];
@@ -368,15 +425,17 @@ export const unifiedElectionApi = {
   },
   async submitBallot(
     sessionId: string,
-    kingContestantId: string,
-    queenContestantId: string,
+    kingContestantId?: string,
+    queenContestantId?: string,
     votingCode?: string,
   ): Promise<{ acceptedAt: string }> {
     const payload: {
-      kingContestantId: string;
-      queenContestantId: string;
+      kingContestantId?: string;
+      queenContestantId?: string;
       votingCode?: string;
-    } = { kingContestantId, queenContestantId };
+    } = {};
+    if (kingContestantId) payload.kingContestantId = kingContestantId;
+    if (queenContestantId) payload.queenContestantId = queenContestantId;
     if (votingCode !== undefined) {
       payload.votingCode = votingCode;
     }

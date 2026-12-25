@@ -206,7 +206,12 @@ describe("voting history recording and admin search", () => {
       },
     ];
 
-    const findSpy = vi.spyOn(VotingHistoryModel, "find").mockReturnValue(makeQuery(docs) as never);
+    const findSpy = vi.spyOn(VotingHistoryModel, "find").mockImplementation((filter?: Record<string, unknown>) => {
+      if (filter && Object.keys(filter).length === 0 && findSpy.mock.calls.length === 2) {
+        return makeQuery(docs) as never;
+      }
+      return makeQuery(docs) as never;
+    });
     const countSpy = vi.spyOn(VotingHistoryModel, "countDocuments").mockResolvedValue(1 as never);
 
     const res = mockRes();
@@ -230,6 +235,11 @@ describe("voting history recording and admin search", () => {
       total: 1,
       totalPages: 1,
     });
+    expect(res.payload.filters).toEqual({
+      years: ["V(SEM-I)"],
+      hasUnknownYear: false,
+      majors: ["CEIT"],
+    });
     const serialized = JSON.stringify(res.payload);
     expect(serialized).toContain("Mg Aung");
     expect(serialized).toContain("Mg July Maung");
@@ -237,7 +247,20 @@ describe("voting history recording and admin search", () => {
     expect(serialized).not.toContain("codeHash");
 
     // Empty search returns unfiltered query
+    findSpy.mockClear();
     await listVotingHistory({ query: {} } as unknown as Request, mockRes(), noopNext);
-    expect(findSpy.mock.calls[1]?.[0]).toEqual({});
+    expect(findSpy.mock.calls[0]?.[0]).toEqual({});
+
+    // Combined voterRole, year, major, and event type filters
+    findSpy.mockClear();
+    await listVotingHistory(
+      { query: { voterRole: "STUDENT", year: "II", major: "CEIT", electionMode: "BY_MAJOR" } } as unknown as Request,
+      mockRes(),
+      noopNext,
+    );
+    const combinedFilter = findSpy.mock.calls[0]?.[0] as { $and: Array<Record<string, unknown>> };
+    expect(combinedFilter.$and).toHaveLength(4);
+    expect(combinedFilter.$and[0]).toEqual({ voterRole: "STUDENT" });
+    expect(combinedFilter.$and[1]).toEqual({ electionMode: "BY_MAJOR" });
   });
 });

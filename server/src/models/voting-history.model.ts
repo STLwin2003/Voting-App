@@ -15,12 +15,12 @@ export interface IVotingHistory {
   majorId: Types.ObjectId | null;
   majorCode: string | null;
   majorName: string | null;
-  kingContestantId: Types.ObjectId;
-  kingCandidateName: string;
-  kingBibNumber: string;
-  queenContestantId: Types.ObjectId;
-  queenCandidateName: string;
-  queenBibNumber: string;
+  kingContestantId: Types.ObjectId | null;
+  kingCandidateName: string | null;
+  kingBibNumber: string | null;
+  queenContestantId: Types.ObjectId | null;
+  queenCandidateName: string | null;
+  queenBibNumber: string | null;
   votedAt: Date;
 }
 
@@ -37,12 +37,12 @@ const votingHistorySchema = new Schema<IVotingHistory>(
     majorId: { type: Schema.Types.ObjectId, ref: "Major", default: null },
     majorCode: { type: String, default: null, trim: true, maxlength: 50 },
     majorName: { type: String, default: null, trim: true, maxlength: 255 },
-    kingContestantId: { type: Schema.Types.ObjectId, required: true },
-    kingCandidateName: { type: String, required: true, trim: true, maxlength: 255 },
-    kingBibNumber: { type: String, required: true, trim: true, maxlength: 50 },
-    queenContestantId: { type: Schema.Types.ObjectId, required: true },
-    queenCandidateName: { type: String, required: true, trim: true, maxlength: 255 },
-    queenBibNumber: { type: String, required: true, trim: true, maxlength: 50 },
+    kingContestantId: { type: Schema.Types.ObjectId, default: null },
+    kingCandidateName: { type: String, default: null, trim: true, maxlength: 255 },
+    kingBibNumber: { type: String, default: null, trim: true, maxlength: 50 },
+    queenContestantId: { type: Schema.Types.ObjectId, default: null },
+    queenCandidateName: { type: String, default: null, trim: true, maxlength: 255 },
+    queenBibNumber: { type: String, default: null, trim: true, maxlength: 50 },
     votedAt: { type: Date, required: true, default: () => new Date(), index: true },
   },
   { timestamps: false, versionKey: false },

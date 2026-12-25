@@ -59,6 +59,9 @@ export interface IVotingEvent {
   description: string | null;
   electionMode: ElectionMode;
   sessionInputType: SessionInputType;
+  kingTitle?: string | null;
+  queenTitle?: string | null;
+  staffDepartment?: string | null;
   kingMinBib: number | null;
   kingMaxBib: number | null;
   queenMinBib: number | null;
@@ -85,6 +88,9 @@ const votingEventSchema = new Schema<IVotingEvent>(
       enum: ["MAJOR_SELECTION", "CANDIDATE_LIST"],
       default: "CANDIDATE_LIST",
     },
+    kingTitle: { type: String, default: null, trim: true, maxlength: 100 },
+    queenTitle: { type: String, default: null, trim: true, maxlength: 100 },
+    staffDepartment: { type: String, default: null, trim: true, maxlength: 255 },
     kingMinBib: { type: Number, default: 1 },
     kingMaxBib: { type: Number, default: 20 },
     queenMinBib: { type: Number, default: 1 },

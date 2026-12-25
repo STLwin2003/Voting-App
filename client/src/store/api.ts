@@ -6,6 +6,7 @@ import type {
   ElectionControlStatus,
   UnifiedEvent,
   UnifiedSession,
+  VoterEventSummary,
   VoterUnifiedSession,
 } from "../services/unified-election";
 import type { MajorOption } from "../types/auth";
@@ -124,6 +125,22 @@ export const baseApi = createApi({
       transformResponse: (res: { sessions: VoterUnifiedSession[] }) => res.sessions,
       providesTags: ["VoterSessions"],
     }),
+    getVoterHub: builder.query<
+      { sessions: VoterUnifiedSession[]; events: VoterEventSummary[]; serverTime?: string },
+      void
+    >({
+      query: () => ({ url: "/unified/voter/sessions" }),
+      transformResponse: (res: {
+        sessions?: VoterUnifiedSession[];
+        events?: VoterEventSummary[];
+        serverTime?: string;
+      }) => ({
+        sessions: res.sessions ?? [],
+        events: res.events ?? [],
+        serverTime: res.serverTime,
+      }),
+      providesTags: ["VoterSessions"],
+    }),
     transitionSession: builder.mutation<
       unknown,
       { sessionId: string; action: "ready" | "start" | "pause" | "resume" | "complete" | "cancel" }
@@ -145,5 +162,6 @@ export const {
   useGetSystemSettingsQuery,
   useGetActiveMajorsQuery,
   useGetVoterSessionsQuery,
+  useGetVoterHubQuery,
   useTransitionSessionMutation,
 } = baseApi;

@@ -46,6 +46,7 @@ import {
 } from "./voting-code.controller.js";
 import {
   listVoterCandidates,
+  listVoterSessions,
   submitBallot,
 } from "./voter.controller.js";
 
@@ -135,9 +136,15 @@ async function signTestToken(userId: string) {
 
 function mockUserReq(
   role: "STUDENT" | "STAFF" | "ADMIN" | "SUPER_ADMIN",
-  overrides: Partial<Request> & { userId?: string; majorId?: string | null; email?: string | null; adminPermission?: "READ" | "READ_WRITE" | null } = {},
+  overrides: Partial<Request> & {
+    userId?: string;
+    majorId?: string | null;
+    email?: string | null;
+    departmentName?: string | null;
+    adminPermission?: "READ" | "READ_WRITE" | null;
+  } = {},
 ): Request {
-  const { userId, majorId, email, adminPermission, ...rest } = overrides;
+  const { userId, majorId, email, departmentName, adminPermission, ...rest } = overrides;
   return {
     params: {},
     query: {},
@@ -151,7 +158,8 @@ function mockUserReq(
       emailVerified: true,
       rollNumber: role === "STUDENT" ? "IV.CEIT-1" : null,
       majorId: majorId === undefined ? new mongoose.Types.ObjectId().toString() : majorId,
-      departmentName: role === "STAFF" ? "CEIT" : null,
+      departmentName:
+        departmentName === undefined ? (role === "STAFF" ? "CEIT" : null) : departmentName,
       position: role === "STAFF" ? "Lecturer" : null,
       role,
       adminPermission: role === "ADMIN" ? (adminPermission ?? "READ") : null,
@@ -1265,6 +1273,324 @@ describe("ballot verification, concurrency, ownership, reuse, and multi-event in
     expect(res.statusCode).toBe(201);
     expect(store.usages).toHaveLength(0);
     expect(store.ballots).toHaveLength(1);
+  });
+
+  it("allows CSV-imported STAFF without email to vote in WHOLE mode", async () => {
+    const store = setupBallotStore();
+    const wholeSessionId = new mongoose.Types.ObjectId();
+    const wholeEventId = new mongoose.Types.ObjectId();
+    vi.spyOn(VotingEventModel, "findById").mockReturnValue(
+      makeQuery({
+        _id: wholeEventId,
+        name: "Whole Event",
+        status: "ACTIVE",
+        startDate: new Date(Date.now() - 60_000),
+        endDate: new Date(Date.now() + 3600_000),
+      }) as never,
+    );
+    vi.spyOn(VotingSessionModel, "findById").mockReturnValue(
+      makeQuery({
+        _id: wholeSessionId,
+        eventId: wholeEventId,
+        roundNumber: 1,
+        electionMode: "WHOLE",
+        status: "RUNNING",
+        deadlineAt: new Date(Date.now() + 60_000),
+        candidateSnapshots: [
+          { contestantId: store.kingId, majorId: store.majorId, majorName: "CEIT", majorCode: "CEIT", category: "KING", bibNumber: "1", name: "King 1" },
+          { contestantId: store.queenId, majorId: store.majorId, majorName: "CEIT", majorCode: "CEIT", category: "QUEEN", bibNumber: "1", name: "Queen 1" },
+        ],
+      }) as never,
+    );
+    const res = mockRes();
+    await submitBallot(
+      mockUserReq("STAFF", {
+        majorId: null,
+        email: null,
+        params: { sessionId: wholeSessionId.toString() },
+        body: {
+          kingContestantId: store.kingId.toString(),
+          queenContestantId: store.queenId.toString(),
+        },
+      }),
+      res,
+      noopNext,
+    );
+    expect(res.statusCode).toBe(201);
+    expect(store.usages).toHaveLength(0);
+    expect(store.ballots).toHaveLength(1);
+  });
+
+  it("allows STAFF from the selected event department to vote in BY_MAJOR mode and blocks other departments", async () => {
+    const store = setupBallotStore();
+    const majorSessionId = new mongoose.Types.ObjectId();
+    const majorEventId = new mongoose.Types.ObjectId();
+    vi.spyOn(VotingEventModel, "findById").mockReturnValue(
+      makeQuery({
+        _id: majorEventId,
+        name: "CEIT Major Event",
+        status: "ACTIVE",
+        staffDepartment: "Computer Engineering and Information Technology",
+        startDate: new Date(Date.now() - 60_000),
+        endDate: new Date(Date.now() + 3600_000),
+      }) as never,
+    );
+    vi.spyOn(VotingSessionModel, "findById").mockReturnValue(
+      makeQuery({
+        _id: majorSessionId,
+        eventId: majorEventId,
+        roundNumber: 1,
+        electionMode: "BY_MAJOR",
+        status: "RUNNING",
+        deadlineAt: new Date(Date.now() + 60_000),
+        candidateSnapshots: [
+          { contestantId: store.kingId, majorId: store.majorId, majorName: "CEIT", majorCode: "CEIT", category: "KING", bibNumber: "1", name: "King 1" },
+          { contestantId: store.queenId, majorId: store.majorId, majorName: "CEIT", majorCode: "CEIT", category: "QUEEN", bibNumber: "1", name: "Queen 1" },
+        ],
+      }) as never,
+    );
+
+    await expect(
+      submitBallot(
+        mockUserReq("STAFF", {
+          majorId: null,
+          email: null,
+          departmentName: "Civil Engineering",
+          params: { sessionId: majorSessionId.toString() },
+          body: {
+            kingContestantId: store.kingId.toString(),
+            queenContestantId: store.queenId.toString(),
+          },
+        }),
+        mockRes(),
+        noopNext,
+      ),
+    ).rejects.toMatchObject({ statusCode: 403 });
+
+    const res = mockRes();
+    await submitBallot(
+      mockUserReq("STAFF", {
+        majorId: null,
+        email: null,
+        departmentName: "Computer Engineering and Information Technology",
+        params: { sessionId: majorSessionId.toString() },
+        body: {
+          kingContestantId: store.kingId.toString(),
+          queenContestantId: store.queenId.toString(),
+        },
+      }),
+      res,
+      noopNext,
+    );
+    expect(res.statusCode).toBe(201);
+    expect(store.usages).toHaveLength(0);
+    expect(store.ballots).toHaveLength(1);
+  });
+
+  it("returns dynamic event titles in listVoterSessions before and after start and respects staff eligibility", async () => {
+    const majorEventUpcoming = new mongoose.Types.ObjectId();
+    const majorEventRunning = new mongoose.Types.ObjectId();
+    const wholeEventDraft = new mongoose.Types.ObjectId();
+    const runningSessionId = new mongoose.Types.ObjectId();
+    const draftSessionId = new mongoose.Types.ObjectId();
+
+    const now = new Date();
+    const eventsData = [
+      {
+        _id: majorEventUpcoming,
+        name: "New Major Draft",
+        description: null,
+        electionMode: "BY_MAJOR",
+        kingTitle: "Prince",
+        queenTitle: null,
+        staffDepartment: null,
+        status: "DRAFT",
+        currentRound: 1,
+        startDate: null,
+        endDate: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        _id: majorEventRunning,
+        name: "Major Prince Live",
+        description: "Vote for your favorite Prince.",
+        electionMode: "BY_MAJOR",
+        kingTitle: "Prince",
+        queenTitle: null,
+        staffDepartment: "Civil Engineering",
+        status: "ACTIVE",
+        currentRound: 1,
+        startDate: new Date(Date.now() - 60_000),
+        endDate: new Date(Date.now() + 3600_000),
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        _id: wholeEventDraft,
+        name: "University Gala 2026",
+        description: "Overall university gala.",
+        electionMode: "WHOLE",
+        kingTitle: null,
+        queenTitle: null,
+        staffDepartment: null,
+        status: "DRAFT",
+        currentRound: 1,
+        startDate: null,
+        endDate: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+    const sessionsData = [
+      {
+        _id: runningSessionId,
+        eventId: majorEventRunning,
+        roundNumber: 1,
+        name: "Major Prince Live",
+        electionMode: "BY_MAJOR",
+        status: "RUNNING",
+        deadlineAt: new Date(Date.now() + 3600_000),
+      },
+      {
+        _id: draftSessionId,
+        eventId: wholeEventDraft,
+        roundNumber: 1,
+        name: "University Gala 2026",
+        electionMode: "WHOLE",
+        status: "READY",
+        deadlineAt: null,
+      },
+    ];
+
+    vi.spyOn(VotingEventModel, "find").mockReturnValue(makeQuery(eventsData) as never);
+    vi.spyOn(VotingSessionModel, "find").mockReturnValue(makeQuery(sessionsData) as never);
+    vi.spyOn(ParticipationModel, "find").mockReturnValue(makeQuery([]) as never);
+    vi.spyOn(SystemSettingsModel, "findById").mockReturnValue(
+      makeQuery({
+        _id: "singleton",
+        redAlertSoundEnabled: true,
+        redAlertVolume: 70,
+        redAlertFinalTenOnly: true,
+      }) as never,
+    );
+
+    const staffRes = mockRes();
+    await listVoterSessions(
+      mockUserReq("STAFF", {
+        majorId: null,
+        departmentName: "CEIT",
+      }),
+      staffRes,
+      noopNext,
+    );
+    expect(staffRes.statusCode).toBe(200);
+    expect(staffRes.payload.sessions).toHaveLength(0);
+    const staffEvents = staffRes.payload.events as Array<Record<string, unknown>>;
+    expect(staffEvents).toHaveLength(2);
+    expect(staffEvents[0]).toMatchObject({
+      eventId: majorEventRunning.toString(),
+      eventName: "Major Prince Live",
+      sessionStatus: "RUNNING",
+      eligible: false,
+    });
+    expect(staffEvents[1]).toMatchObject({
+      eventId: wholeEventDraft.toString(),
+      eventName: "University Gala 2026",
+      sessionStatus: "READY",
+      eligible: true,
+    });
+
+    const studentRes = mockRes();
+    await listVoterSessions(mockUserReq("STUDENT"), studentRes, noopNext);
+    expect(studentRes.statusCode).toBe(200);
+    expect(studentRes.payload.sessions).toHaveLength(1);
+    const studentEvents = studentRes.payload.events as Array<Record<string, unknown>>;
+    expect(studentEvents[0]).toMatchObject({
+      eventId: majorEventRunning.toString(),
+      eventName: "Major Prince Live",
+      eligible: true,
+    });
+  });
+
+  it("allows voting for either a Boy or a Girl on a single-title BY_MAJOR event", async () => {
+    const store = setupBallotStore();
+    const singleSessionId = new mongoose.Types.ObjectId();
+    const singleEventId = new mongoose.Types.ObjectId();
+    const codeSingleA = generatePlainVotingCode().formatted;
+    const codeSingleB = generatePlainVotingCode().formatted;
+    store.codes.push(
+      { _id: new mongoose.Types.ObjectId(), eventId: singleEventId, userId: store.studentA, codeHash: hashVotingCode(codeSingleA), status: "ACTIVE" },
+      { _id: new mongoose.Types.ObjectId(), eventId: singleEventId, userId: store.studentB, codeHash: hashVotingCode(codeSingleB), status: "ACTIVE" },
+    );
+
+    vi.spyOn(VotingEventModel, "findById").mockReturnValue(
+      makeQuery({
+        _id: singleEventId,
+        name: "Single Title Event",
+        status: "ACTIVE",
+        kingTitle: "Popular",
+        queenTitle: null,
+        startDate: new Date(Date.now() - 60_000),
+        endDate: new Date(Date.now() + 3600_000),
+      }) as never,
+    );
+    vi.spyOn(VotingSessionModel, "findById").mockReturnValue(
+      makeQuery({
+        _id: singleSessionId,
+        eventId: singleEventId,
+        roundNumber: 1,
+        electionMode: "BY_MAJOR",
+        status: "RUNNING",
+        deadlineAt: new Date(Date.now() + 60_000),
+        candidateSnapshots: [
+          { contestantId: store.kingId, majorId: store.majorId, majorName: "CEIT", majorCode: "CEIT", category: "KING", bibNumber: "1", name: "Boy 1" },
+          { contestantId: store.queenId, majorId: store.majorId, majorName: "CEIT", majorCode: "CEIT", category: "QUEEN", bibNumber: "1", name: "Girl 1" },
+        ],
+      }) as never,
+    );
+
+    const girlRes = mockRes();
+    await submitBallot(
+      mockUserReq("STUDENT", {
+        userId: store.studentA.toString(),
+        majorId: store.majorId.toString(),
+        email: "studenta@uni.edu",
+        params: { sessionId: singleSessionId.toString() },
+        body: {
+          queenContestantId: store.queenId.toString(),
+          votingCode: codeSingleA,
+        },
+      }),
+      girlRes,
+      noopNext,
+    );
+    expect(girlRes.statusCode).toBe(201);
+    expect(store.ballots[0]).toMatchObject({
+      kingContestantId: null,
+      queenContestantId: store.queenId,
+    });
+
+    const boyRes = mockRes();
+    await submitBallot(
+      mockUserReq("STUDENT", {
+        userId: store.studentB.toString(),
+        majorId: store.majorId.toString(),
+        email: "studentb@uni.edu",
+        params: { sessionId: singleSessionId.toString() },
+        body: {
+          kingContestantId: store.kingId.toString(),
+          votingCode: codeSingleB,
+        },
+      }),
+      boyRes,
+      noopNext,
+    );
+    expect(boyRes.statusCode).toBe(201);
+    expect(store.ballots[1]).toMatchObject({
+      kingContestantId: store.kingId,
+      queenContestantId: null,
+    });
   });
 });
 

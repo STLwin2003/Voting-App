@@ -11,6 +11,8 @@ import {
   TablePagination,
 } from "../components/admin/AdminControls";
 import { paginateRows, TABLE_PAGE_SIZE } from "../components/admin/pagination";
+import { getCategoryTitles } from "../components/admin/result-utils";
+import { getMajorBadgeStyle } from "../lib/major-badge";
 import { EventManagementSection } from "../components/admin/EventManagementSection";
 import {
   IconBallot,
@@ -151,6 +153,7 @@ function DashboardContent({ canWrite }: { canWrite: boolean }) {
   }
 
   const session = data?.selectedSession;
+  const titles = getCategoryTitles(session);
   const maxVotes = Math.max(0, ...(data?.votesByMajor.map((row) => row.votes) ?? []));
   const totalMajorVotes = (data?.votesByMajor ?? []).reduce((sum, r) => sum + r.votes, 0);
 
@@ -301,7 +304,7 @@ function DashboardContent({ canWrite }: { canWrite: boolean }) {
                   <div className="cc-list-toolbar">
                     <div>
                       <h2>Live Candidate Leaderboard</h2>
-                      <p>Top-ranked King &amp; Queen candidates · Ties share a rank</p>
+                      <p>Top-ranked {titles.pair} candidates · Ties share a rank</p>
                     </div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                       <button
@@ -335,25 +338,44 @@ function DashboardContent({ canWrite }: { canWrite: boolean }) {
                         </tr>
                       </thead>
                       <tbody>
-                        {pagedLeaderboard.items.map((row) => (
+                        {pagedLeaderboard.items.map((row) => {
+                          const rowTitle = row.category === "KING" ? titles.king : titles.queen;
+                          const bib = row.bibNumber.replace(/^#/, "");
+                          return (
                           <tr key={row.id}>
                             <td className="cc-tabular" style={{ fontWeight: 700, color: row.rank === 1 ? "#402d00" : "#5f6e84" }}>
                               {row.rank !== null ? `#${row.rank}` : "—"}
                             </td>
                             <td className={blurResults ? "st-result-blur" : undefined} style={{ fontWeight: 600 }}>
-                              {row.category === "KING" ? "King" : "Queen"} #{row.bibNumber.replace(/^#/, "")} — {row.name}
+                              {rowTitle ? `${rowTitle} #${bib} — ${row.name}` : `#${bib} — ${row.name}`}
                             </td>
                             <td>
-                              <span className={`cc-code${row.rank === 1 ? "" : " is-navy"}`}>
-                                {row.category === "KING" ? "King" : "Queen"}
-                              </span>
+                              {rowTitle ? (
+                                <span className={`cc-code${row.rank === 1 ? "" : " is-navy"}`}>
+                                  {rowTitle}
+                                </span>
+                              ) : (
+                                "—"
+                              )}
                             </td>
-                            <td style={{ color: "#5f6e84" }}>{row.majorName}</td>
+                            <td style={{ color: "#5f6e84" }}>
+                              {session?.electionMode === "WHOLE" ? (
+                                <span
+                                  className="cc-code"
+                                  style={getMajorBadgeStyle(row.majorBadgeStyle)}
+                                >
+                                  {row.majorName}
+                                </span>
+                              ) : (
+                                row.majorName
+                              )}
+                            </td>
                             <td className={`cc-tabular${blurResults ? " st-result-blur" : ""}`} style={{ textAlign: "right", fontWeight: 700 }}>
                               {row.votes.toLocaleString()}
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </DataTable>
                     <TablePagination

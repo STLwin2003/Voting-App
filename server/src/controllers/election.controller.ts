@@ -62,12 +62,31 @@ const isoDateSchema = z
   .trim()
   .refine((v) => !Number.isNaN(new Date(v).getTime()), "Invalid date & time value");
 
+const optionalTitleSchema = z
+  .string()
+  .trim()
+  .max(100, "Title must be 100 characters or fewer")
+  .transform((value) => (value.length > 0 ? value : null))
+  .nullable()
+  .optional();
+
+const optionalDepartmentSchema = z
+  .string()
+  .trim()
+  .max(255, "Department must be 255 characters or fewer")
+  .transform((value) => (value.length > 0 ? value : null))
+  .nullable()
+  .optional();
+
 const eventCreateSchema = z
   .object({
     name: z.string().trim().min(1).max(255),
     description: z.string().trim().max(10_000).nullable().optional(),
     electionMode: z.enum(["WHOLE", "BY_MAJOR"]),
     sessionInputType: z.enum(["MAJOR_SELECTION", "CANDIDATE_LIST"]).optional(),
+    kingTitle: optionalTitleSchema,
+    queenTitle: optionalTitleSchema,
+    staffDepartment: optionalDepartmentSchema,
     kingMinBib: z.number().int().min(1).nullable().optional(),
     kingMaxBib: z.number().int().min(1).nullable().optional(),
     queenMinBib: z.number().int().min(1).nullable().optional(),
@@ -301,6 +320,9 @@ export const listEvents: RequestHandler = async (_req, res) => {
         status: ev.status,
         electionMode: ev.electionMode,
         sessionInputType: ev.electionMode === "WHOLE" ? "MAJOR_SELECTION" : "CANDIDATE_LIST",
+        kingTitle: ev.electionMode === "BY_MAJOR" ? (ev.kingTitle ?? null) : null,
+        queenTitle: ev.electionMode === "BY_MAJOR" ? (ev.queenTitle ?? null) : null,
+        staffDepartment: ev.electionMode === "BY_MAJOR" ? (ev.staffDepartment ?? null) : null,
         kingMinBib: ev.kingMinBib,
         kingMaxBib: ev.kingMaxBib,
         queenMinBib: ev.queenMinBib,
@@ -487,6 +509,10 @@ export const createEvent: RequestHandler = async (req, res) => {
     description: parsed.data.description ?? null,
     electionMode: parsed.data.electionMode,
     sessionInputType: parsed.data.sessionInputType ?? defaultInput,
+    kingTitle: parsed.data.electionMode === "BY_MAJOR" ? (parsed.data.kingTitle ?? null) : null,
+    queenTitle: parsed.data.electionMode === "BY_MAJOR" ? (parsed.data.queenTitle ?? null) : null,
+    staffDepartment:
+      parsed.data.electionMode === "BY_MAJOR" ? (parsed.data.staffDepartment ?? null) : null,
     kingMinBib,
     kingMaxBib,
     queenMinBib,
@@ -771,6 +797,17 @@ export const updateEvent: RequestHandler = async (req, res) => {
   ) {
     ev.sessionInputType =
       ev.electionMode === "WHOLE" ? "MAJOR_SELECTION" : "CANDIDATE_LIST";
+  }
+  if (nextMode === "WHOLE") {
+    ev.kingTitle = null;
+    ev.queenTitle = null;
+    ev.staffDepartment = null;
+  } else {
+    if (parsed.data.kingTitle !== undefined) ev.kingTitle = parsed.data.kingTitle ?? null;
+    if (parsed.data.queenTitle !== undefined) ev.queenTitle = parsed.data.queenTitle ?? null;
+    if (parsed.data.staffDepartment !== undefined) {
+      ev.staffDepartment = parsed.data.staffDepartment ?? null;
+    }
   }
   const nextStartDate =
     parsed.data.startDate !== undefined
@@ -1421,7 +1458,7 @@ export const archiveResetSession: RequestHandler = async (req, res) => {
     roundNumber: nextRoundNumber,
     name: newSessionName,
     electionMode: old.electionMode,
-    durationSeconds: old.durationSeconds,
+    durationSeconds: updatedEvent?.defaultDurationSeconds ?? old.durationSeconds,
     status: "READY",
     archivedFromSessionId: old._id,
   });
@@ -1519,6 +1556,8 @@ export const getSessionResults: RequestHandler = async (req, res) => {
       eventName: ev?.name ?? "Event",
       name: session.name,
       electionMode: session.electionMode,
+      kingTitle: session.electionMode === "BY_MAJOR" ? (ev?.kingTitle ?? null) : null,
+      queenTitle: session.electionMode === "BY_MAJOR" ? (ev?.queenTitle ?? null) : null,
       status: session.status,
       deadlineAt: session.deadlineAt ? session.deadlineAt.toISOString() : null,
       remainingMs: session.remainingMs,

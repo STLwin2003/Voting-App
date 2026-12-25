@@ -54,3 +54,30 @@ export function formatResultDate(value: string | null | undefined): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
+
+export interface CategoryTitleLabels {
+  king: string;
+  queen: string;
+  pair: string;
+}
+
+export function getCategoryTitles(
+  source?: {
+    electionMode?: "BY_MAJOR" | "WHOLE";
+    kingTitle?: string | null;
+    queenTitle?: string | null;
+  } | null,
+): CategoryTitleLabels {
+  if (source?.electionMode === "BY_MAJOR") {
+    const customKing = source.kingTitle?.trim() || "";
+    const customQueen = source.queenTitle?.trim() || "";
+    if (customKing || customQueen) {
+      return {
+        king: customKing,
+        queen: customQueen,
+        pair: [customKing, customQueen].filter(Boolean).join(" & "),
+      };
+    }
+  }
+  return { king: "King", queen: "Queen", pair: "King & Queen" };
+}

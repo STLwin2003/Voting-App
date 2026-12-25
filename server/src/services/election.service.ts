@@ -44,8 +44,6 @@ export function buildWholeMajorSnapshotsFromMap(
     throw new HttpError(400, "The Whole events require at least one major with its King and Queen data");
   }
   const seenMajors = new Set<string>();
-  const seenKingBibs = new Set<string>();
-  const seenQueenBibs = new Set<string>();
   const snapshots: ICandidateSnapshot[] = [];
 
   for (const entry of entries) {
@@ -63,14 +61,6 @@ export function buildWholeMajorSnapshotsFromMap(
     if (!kingBib || !queenBib) {
       throw new HttpError(400, `King and Queen contestant numbers are required for ${major.code}`);
     }
-    if (seenKingBibs.has(kingBib.toLowerCase())) {
-      throw new HttpError(400, `Duplicate King contestant number #${kingBib} in this event`);
-    }
-    if (seenQueenBibs.has(queenBib.toLowerCase())) {
-      throw new HttpError(400, `Duplicate Queen contestant number #${queenBib} in this event`);
-    }
-    seenKingBibs.add(kingBib.toLowerCase());
-    seenQueenBibs.add(queenBib.toLowerCase());
 
     snapshots.push(
       {
@@ -401,10 +391,12 @@ export async function aggregateSessionBallotCounts(sessionId: mongoose.Types.Obj
   const votesByMajor = new Map<string, number>();
   if (result) {
     for (const row of [...result.kingByCandidate, ...result.queenByCandidate]) {
+      if (!row._id) continue;
       const id = row._id.toString();
       votesByCandidate.set(id, (votesByCandidate.get(id) ?? 0) + row.count);
     }
     for (const row of [...result.kingByMajor, ...result.queenByMajor]) {
+      if (!row._id) continue;
       const id = row._id.toString();
       votesByMajor.set(id, (votesByMajor.get(id) ?? 0) + row.count);
     }

@@ -63,10 +63,10 @@ export interface IBallot {
   sessionId: Types.ObjectId;
   electionMode: ElectionMode;
   scopeMajorId: Types.ObjectId | null;
-  kingContestantId: Types.ObjectId;
-  queenContestantId: Types.ObjectId;
-  kingMajorId: Types.ObjectId;
-  queenMajorId: Types.ObjectId;
+  kingContestantId: Types.ObjectId | null;
+  queenContestantId: Types.ObjectId | null;
+  kingMajorId: Types.ObjectId | null;
+  queenMajorId: Types.ObjectId | null;
 }
 
 const ballotSchema = new Schema<IBallot>(
@@ -74,10 +74,10 @@ const ballotSchema = new Schema<IBallot>(
     sessionId: { type: Schema.Types.ObjectId, ref: "VotingSession", required: true, index: true },
     electionMode: { type: String, enum: ["BY_MAJOR", "WHOLE"], required: true },
     scopeMajorId: { type: Schema.Types.ObjectId, ref: "Major", default: null },
-    kingContestantId: { type: Schema.Types.ObjectId, required: true, index: true },
-    queenContestantId: { type: Schema.Types.ObjectId, required: true, index: true },
-    kingMajorId: { type: Schema.Types.ObjectId, required: true },
-    queenMajorId: { type: Schema.Types.ObjectId, required: true },
+    kingContestantId: { type: Schema.Types.ObjectId, default: null, index: true },
+    queenContestantId: { type: Schema.Types.ObjectId, default: null, index: true },
+    kingMajorId: { type: Schema.Types.ObjectId, default: null },
+    queenMajorId: { type: Schema.Types.ObjectId, default: null },
   },
   { timestamps: false, versionKey: false },
 );

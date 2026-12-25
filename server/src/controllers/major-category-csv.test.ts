@@ -252,4 +252,79 @@ describe("major category CSV import without target major selection or row limits
       deleteMajorCategoryImportBatch(smallBatch);
     }
   });
+
+  it("saves trimmed kingTitle and optional queenTitle as null when blank for BY_MAJOR events", async () => {
+    const actorId = new mongoose.Types.ObjectId().toString();
+    const preview = parseMajorCategoryCsv(makeCsv(1, 1, "CEIT"), [ceit, ec], [], "titles.csv");
+    const batchId = storeMajorCategoryImportBatch({
+      actorId,
+      filename: preview.filename,
+      boyCount: preview.boyCount,
+      girlCount: preview.girlCount,
+      majorStats: preview.majorStats,
+      rows: preview.normalizedRecords,
+    });
+
+    const reqBase = {
+      params: {},
+      query: {},
+      mongoUser: {
+        id: actorId,
+        name: "Super Admin",
+        email: null,
+        emailVerified: false,
+        rollNumber: null,
+        majorId: null,
+        departmentName: null,
+        position: null,
+        role: "SUPER_ADMIN" as const,
+        adminPermission: null,
+        displayRole: "SUPER_ADMIN" as const,
+        status: "ACTIVE" as const,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    };
+
+    try {
+      const createdId = new mongoose.Types.ObjectId();
+      const createSpy = vi.spyOn(VotingEventModel, "create").mockResolvedValue({
+        _id: createdId,
+        name: "Major Titles Gala",
+        electionMode: "BY_MAJOR",
+        defaultDurationSeconds: 7200,
+        status: "DRAFT",
+      } as never);
+      vi.spyOn(VotingSessionModel, "create").mockResolvedValue({
+        _id: new mongoose.Types.ObjectId(),
+      } as never);
+      vi.spyOn(ActivityLogModel, "create").mockResolvedValue({} as never);
+
+      const res = mockRes();
+      await createEvent(
+        {
+          ...reqBase,
+          body: {
+            name: "Major Titles Gala",
+            electionMode: "BY_MAJOR",
+            kingTitle: "  Prince  ",
+            queenTitle: "   ",
+            defaultDurationSeconds: 7200,
+            majorImportBatchIds: [batchId],
+          },
+        } as Request,
+        res,
+        noopNext,
+      );
+      expect(res.statusCode).toBe(201);
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kingTitle: "Prince",
+          queenTitle: null,
+        }),
+      );
+    } finally {
+      deleteMajorCategoryImportBatch(batchId);
+    }
+  });
 });

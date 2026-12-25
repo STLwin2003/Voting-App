@@ -35,6 +35,20 @@ export function normalizeOptionalText(raw: string | null | undefined): string | 
   return trimmed.length > 0 ? trimmed : null;
 }
 
+export function normalizeDepartmentKey(raw: string | null | undefined): string {
+  if (typeof raw !== "string") return "";
+  return raw.trim().replace(/\s+/g, " ").toLocaleLowerCase("en-US");
+}
+
+export function isStaffAllowedForMajorEvent(
+  staffDepartment: string | null | undefined,
+  eventStaffDepartment: string | null | undefined,
+): boolean {
+  const allowed = normalizeDepartmentKey(eventStaffDepartment);
+  const voterDept = normalizeDepartmentKey(staffDepartment);
+  return Boolean(allowed && voterDept && allowed === voterDept);
+}
+
 export function isVoterRole(role: AppRole): boolean {
   return role === "STUDENT" || role === "STAFF";
 }
@@ -52,12 +66,30 @@ export function hasAdminWriteAccess(
   return false;
 }
 
-export function assertVoterEligibleForSession(role: AppRole, mode: ElectionMode): void {
+export function assertVoterEligibleForSession(
+  role: AppRole,
+  mode: ElectionMode,
+  options?: {
+    staffDepartment?: string | null;
+    eventStaffDepartment?: string | null;
+  },
+): void {
   if (!isVoterRole(role)) {
     throw new HttpError(403, "Only student and staff accounts may participate in voting");
   }
   if (role === "STAFF" && mode === "BY_MAJOR") {
-    throw new HttpError(403, "Staff accounts are eligible to vote in WHOLE mode only");
+    if (
+      options?.eventStaffDepartment &&
+      isStaffAllowedForMajorEvent(options.staffDepartment, options.eventStaffDepartment)
+    ) {
+      return;
+    }
+    throw new HttpError(
+      403,
+      options?.eventStaffDepartment
+        ? "Only staff from the selected department may vote in this major event"
+        : "Staff accounts are eligible to vote in WHOLE mode only",
+    );
   }
 }
 
@@ -148,29 +180,78 @@ export function assertCanActivateMode(input: {
 export function validateBallotSelection(input: {
   mode: ElectionMode;
   voterMajorId: string | null;
-  kingContestantId: string;
-  queenContestantId: string;
+  allowStaffByDepartment?: boolean;
+  singleTitle?: boolean;
+  requireKing?: boolean;
+  requireQueen?: boolean;
+  kingContestantId?: string | null;
+  queenContestantId?: string | null;
   candidates: SnapshotCandidateInput[];
-}): { king: SnapshotCandidateInput; queen: SnapshotCandidateInput; scopeMajorId: string | null } {
-  if (input.kingContestantId === input.queenContestantId) {
+}): {
+  king: SnapshotCandidateInput | null;
+  queen: SnapshotCandidateInput | null;
+  scopeMajorId: string | null;
+} {
+  const singleTitle = Boolean(input.singleTitle);
+  const requireKing = singleTitle ? false : (input.requireKing ?? true);
+  const requireQueen = singleTitle ? false : (input.requireQueen ?? true);
+  if (!singleTitle && !requireKing && !requireQueen) {
+    throw new HttpError(400, "At least one voting category must be enabled");
+  }
+  const kingId = input.kingContestantId?.trim() || null;
+  const queenId = input.queenContestantId?.trim() || null;
+  if (singleTitle) {
+    if (kingId && queenId) {
+      throw new HttpError(400, "Select only one candidate for this single-title ballot");
+    }
+    if (!kingId && !queenId) {
+      throw new HttpError(400, "Please select one candidate");
+    }
+  }
+  if (requireKing && !kingId) {
+    throw new HttpError(400, "Selected King candidate is required");
+  }
+  if (requireQueen && !queenId) {
+    throw new HttpError(400, "Selected Queen candidate is required");
+  }
+  if (kingId && queenId && kingId === queenId) {
     throw new HttpError(400, "King and Queen selections must be distinct candidates");
   }
-  const king = input.candidates.find((c) => c.contestantId === input.kingContestantId);
-  const queen = input.candidates.find((c) => c.contestantId === input.queenContestantId);
-  if (!king || king.category !== "KING") {
+
+  const king =
+    (requireKing || singleTitle) && kingId
+      ? input.candidates.find((c) => c.contestantId === kingId) ?? null
+      : null;
+  const queen =
+    (requireQueen || singleTitle) && queenId
+      ? input.candidates.find((c) => c.contestantId === queenId) ?? null
+      : null;
+  if ((requireKing || (singleTitle && kingId)) && (!king || king.category !== "KING")) {
     throw new HttpError(400, "Selected King candidate is not eligible for this session");
   }
-  if (!queen || queen.category !== "QUEEN") {
+  if ((requireQueen || (singleTitle && queenId)) && (!queen || queen.category !== "QUEEN")) {
     throw new HttpError(400, "Selected Queen candidate is not eligible for this session");
   }
   if (input.mode === "BY_MAJOR") {
+    if (input.allowStaffByDepartment) {
+      if (king && queen && king.majorId !== queen.majorId) {
+        throw new HttpError(
+          403,
+          "In BY_MAJOR mode, King and Queen selections must belong to the same major",
+        );
+      }
+      return { king, queen, scopeMajorId: (king ?? queen)!.majorId };
+    }
     if (!input.voterMajorId) {
       throw new HttpError(403, "Voter must be assigned to a major to vote in BY_MAJOR mode");
     }
-    if (king.majorId !== input.voterMajorId || queen.majorId !== input.voterMajorId) {
+    if (
+      (king && king.majorId !== input.voterMajorId) ||
+      (queen && queen.majorId !== input.voterMajorId)
+    ) {
       throw new HttpError(
         403,
-        "In BY_MAJOR mode, you may only vote for King and Queen candidates belonging to your own major",
+        "In BY_MAJOR mode, you may only vote for candidates belonging to your own major",
       );
     }
     return { king, queen, scopeMajorId: input.voterMajorId };

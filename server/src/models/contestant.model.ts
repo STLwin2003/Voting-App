@@ -15,13 +15,14 @@ export interface IContestant {
 
 const contestantSchema = new Schema<IContestant>(
   {
-    bibNumber: { type: String, required: true, trim: true, unique: true, maxlength: 50 },
+    bibNumber: { type: String, required: true, trim: true, maxlength: 50 },
     name: { type: String, required: true, trim: true, maxlength: 255 },
     majorId: { type: Schema.Types.ObjectId, ref: "Major", required: true, index: true },
     category: { type: String, enum: ["KING", "QUEEN"], required: true, index: true },
   },
   { timestamps: true, versionKey: false },
 );
+contestantSchema.index({ majorId: 1, category: 1, bibNumber: 1 }, { unique: true });
 
 export const ContestantModel: Model<IContestant> = getOrCreateModel<IContestant>(
   "Contestant",

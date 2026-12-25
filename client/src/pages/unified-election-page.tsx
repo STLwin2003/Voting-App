@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate } from "react-router";
+import { motion } from "framer-motion";
 import { AdminLayout } from "../components/admin/AdminLayout";
 import {
   ConfirmDialog,
@@ -11,6 +12,9 @@ import {
   TablePagination,
 } from "../components/admin/AdminControls";
 import { paginateRows, TABLE_PAGE_SIZE } from "../components/admin/pagination";
+import { getCategoryTitles } from "../components/admin/result-utils";
+import { CustomSelect } from "../components/ui/CustomSelect";
+import { smoothEase } from "../components/motion/motion-constants";
 import {
   IconAdd,
   IconBarChart,
@@ -27,6 +31,7 @@ import { MotionKpiCard } from "../components/motion/MotionPrimitives";
 import { useSessionAutoComplete } from "../hooks/use-session-auto-complete";
 import { canAdminWrite, getAccessToken, getAuthenticatedUser } from "../services/auth";
 import { listManagedMajors } from "../services/majors";
+import { listAdminUsers } from "../services/users";
 import {
   baseApi,
   useGetControlQuery,
@@ -146,6 +151,7 @@ function UnifiedElectionContent({
   } = useGetEventsQuery();
   const { data: sessions = [], isLoading: sessionsLoading } = useGetSessionsQuery();
   const [majors, setMajors] = useState<ManagedMajor[]>([]);
+  const [staffDepartments, setStaffDepartments] = useState<string[]>([]);
   const [eventsPage, setEventsPage] = useState(1);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyPage, setHistoryPage] = useState(1);
@@ -173,6 +179,9 @@ function UnifiedElectionContent({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedEventId, setSelectedEventId] = useState("");
   const [title, setTitle] = useState("");
+  const [kingTitle, setKingTitle] = useState("");
+  const [queenTitle, setQueenTitle] = useState("");
+  const [staffDepartment, setStaffDepartment] = useState("");
   const [description, setDescription] = useState("");
   const [mode, setMode] = useState<ElectionMode>("BY_MAJOR");
   const [hours, setHours] = useState("02");
@@ -248,10 +257,30 @@ function UnifiedElectionContent({
       .catch(() => {
         // Non-blocking for major dropdown options
       });
+    void listAdminUsers({ role: "STAFF" })
+      .then((rows) => {
+        if (!active) return;
+        const unique = new Set<string>();
+        for (const row of rows) {
+          const dept = row.departmentName?.trim();
+          if (dept) unique.add(dept);
+        }
+        setStaffDepartments([...unique].sort((a, b) => a.localeCompare(b)));
+      })
+      .catch(() => {
+        // Non-blocking if staff departments cannot be loaded
+      });
     return () => {
       active = false;
     };
   }, []);
+
+  const staffDepartmentOptions = useMemo(() => {
+    const set = new Set<string>(staffDepartments);
+    const saved = staffDepartment.trim();
+    if (saved) set.add(saved);
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [staffDepartments, staffDepartment]);
 
   const activeMajors = useMemo(() => majors.filter((m) => m.isActive), [majors]);
 
@@ -378,6 +407,9 @@ function UnifiedElectionContent({
   function resetEventForm() {
     setSelectedEventId("");
     setTitle("");
+    setKingTitle("");
+    setQueenTitle("");
+    setStaffDepartment("");
     setDescription("");
     setMode("BY_MAJOR");
     setHours("02");
@@ -394,8 +426,24 @@ function UnifiedElectionContent({
     setEditorError("");
   }
 
+  function refreshStaffDepartments() {
+    void listAdminUsers({ role: "STAFF" })
+      .then((rows) => {
+        const unique = new Set<string>();
+        for (const row of rows) {
+          const dept = row.departmentName?.trim();
+          if (dept) unique.add(dept);
+        }
+        setStaffDepartments([...unique].sort((a, b) => a.localeCompare(b)));
+      })
+      .catch(() => {
+        // Keep existing list on refresh failure
+      });
+  }
+
   function openCreateDrawer() {
     resetEventForm();
+    refreshStaffDepartments();
     setNotice("");
     setDrawerOpen(true);
     window.requestAnimationFrame(() => titleInputRef.current?.focus());
@@ -405,11 +453,19 @@ function UnifiedElectionContent({
     const primary = primaryByEventId.get(ev.id);
     setSelectedEventId(ev.id);
     setTitle(ev.name);
+    setKingTitle(ev.electionMode === "BY_MAJOR" ? (ev.kingTitle ?? "King") : "");
+    setQueenTitle(ev.electionMode === "BY_MAJOR" ? (ev.queenTitle ?? "") : "");
+    setStaffDepartment(ev.electionMode === "BY_MAJOR" ? (ev.staffDepartment ?? "") : "");
+    refreshStaffDepartments();
     setDescription(ev.description ?? "");
     setMode(ev.electionMode);
+    const isPrimaryActive =
+      primary?.status === "RUNNING" || primary?.status === "PAUSED";
     const totalMins = Math.max(
       1,
-      Math.round((primary?.durationSeconds ?? ev.defaultDurationSeconds) / 60),
+      Math.round(
+        (isPrimaryActive && primary ? primary.durationSeconds : ev.defaultDurationSeconds) / 60,
+      ),
     );
     setHours(String(Math.floor(totalMins / 60)).padStart(2, "0"));
     setMinutes(String(totalMins % 60).padStart(2, "0"));
@@ -521,6 +577,22 @@ function UnifiedElectionContent({
       setEditorError("Event name is required.");
       return;
     }
+    const trimmedKingTitle = kingTitle.trim();
+    const trimmedQueenTitle = queenTitle.trim();
+    if (mode === "BY_MAJOR" && !trimmedKingTitle) {
+      setEditorError("Title 1 is required.");
+      return;
+    }
+    const titlePayload =
+      mode === "BY_MAJOR"
+        ? {
+            kingTitle: trimmedKingTitle,
+            queenTitle: trimmedQueenTitle || null,
+            staffDepartment: staffDepartment.trim() || null,
+          }
+        : { kingTitle: null, queenTitle: null, staffDepartment: null };
+    const durationLocked =
+      selectedPrimary?.status === "RUNNING" || selectedPrimary?.status === "PAUSED";
     const hrs = Math.max(0, Number(hours) || 0);
     const mins = Math.max(0, Math.min(59, Number(minutes) || 0));
     const defaultDurationSeconds = Math.max(60, Math.min(43_200, hrs * 3600 + mins * 60));
@@ -574,7 +646,8 @@ function UnifiedElectionContent({
           name: trimmedTitle,
           description: description.trim() || null,
           ...(!selectedEventModeLocked ? { electionMode: mode } : {}),
-          defaultDurationSeconds,
+          ...titlePayload,
+          ...(!durationLocked ? { defaultDurationSeconds } : {}),
           ...(majorImportBatchIds ? { majorImportBatchIds } : {}),
           ...(wholeMajorEntries ? { wholeMajorEntries } : {}),
         });
@@ -586,6 +659,7 @@ function UnifiedElectionContent({
           name: trimmedTitle,
           description: description.trim() || null,
           electionMode: mode,
+          ...titlePayload,
           defaultDurationSeconds,
           ...(majorImportBatchIds ? { majorImportBatchIds } : {}),
           ...(wholeMajorEntries ? { wholeMajorEntries } : {}),
@@ -793,6 +867,7 @@ function UnifiedElectionContent({
   const pagedHistory = paginateRows(historySessions, historyPage, TABLE_PAGE_SIZE);
   const latestStagedCsv =
     stagedCsvBatches.length > 0 ? stagedCsvBatches[stagedCsvBatches.length - 1] : undefined;
+  const resultsTitles = getCategoryTitles(resultsData?.session);
 
   return (
     <AdminLayout title="Voting Events">
@@ -950,7 +1025,10 @@ function UnifiedElectionContent({
                         display.kind !== "PAUSED" &&
                         (ev.votesCast ?? 0) === 0;
                       const rowBusy = busyId !== "";
-                      const durationSec = primary?.durationSeconds ?? ev.defaultDurationSeconds;
+                      const durationSec =
+                        display.kind === "LIVE" || display.kind === "PAUSED"
+                          ? (primary?.durationSeconds ?? ev.defaultDurationSeconds)
+                          : ev.defaultDurationSeconds;
 
                       return (
                         <tr key={ev.id}>
@@ -971,6 +1049,11 @@ function UnifiedElectionContent({
                                   ? `${ev.candidateCount} candidates`
                                   : "No candidates"}
                               </button>
+                              {ev.electionMode === "BY_MAJOR" && ev.staffDepartment && (
+                                <small style={{ margin: 0 }}>
+                                  · Staff: {ev.staffDepartment}
+                                </small>
+                              )}
                             </div>
                           </td>
                           <td className="em-duration-cell">
@@ -1203,8 +1286,14 @@ function UnifiedElectionContent({
                       >
                         <div className="cc-card-top" style={{ marginBottom: 10 }}>
                           <strong>
-                            {scope.majorName ? `${scope.majorName} · ` : "University-wide · "}
-                            {scope.category === "KING" ? "King" : "Queen"}
+                            {(() => {
+                              const scopeTitle =
+                                scope.category === "KING"
+                                  ? resultsTitles.king
+                                  : resultsTitles.queen;
+                              const base = scope.majorName ?? "University-wide";
+                              return scopeTitle ? `${base} · ${scopeTitle}` : base;
+                            })()}
                           </strong>
                           <span className={`cc-badge is-${scope.status.toLowerCase()}`}>
                             <span aria-hidden="true" />
@@ -1426,24 +1515,68 @@ function UnifiedElectionContent({
             {editorError && <ErrorState>{editorError}</ErrorState>}
 
             <form className="em-form" onSubmit={(e) => void handleSaveEvent(e)}>
-              <label>
-                Event Type
-                <select
-                  value={mode}
-                  disabled={selectedEventModeLocked || selectedEventIsImmutable}
-                  onChange={(e) => {
-                    const next = e.currentTarget.value as ElectionMode;
-                    setMode(next);
-                    setEditorError("");
-                    if (next === "WHOLE" && wholeRows.length === 0) {
-                      setWholeRows([makeWholeRow(activeMajors[0]?.id ?? "")]);
+              <div className="em-mode-field">
+                <span className="em-field-label" id="event-type-switch-label">
+                  Event Type
+                </span>
+                <div
+                  className={`em-mode-switch${selectedEventModeLocked || selectedEventIsImmutable ? " is-disabled" : ""}`}
+                  role="radiogroup"
+                  aria-labelledby="event-type-switch-label"
+                  onKeyDown={(e) => {
+                    if (selectedEventModeLocked || selectedEventIsImmutable) return;
+                    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                      e.preventDefault();
+                      const next: ElectionMode = mode === "BY_MAJOR" ? "WHOLE" : "BY_MAJOR";
+                      setMode(next);
+                      setEditorError("");
+                      if (next === "WHOLE" && wholeRows.length === 0) {
+                        setWholeRows([makeWholeRow(activeMajors[0]?.id ?? "")]);
+                      }
                     }
                   }}
                 >
-                  <option value="BY_MAJOR">Major King &amp; Queen (CSV)</option>
-                  <option value="WHOLE">The Whole King &amp; Queen (Per Major)</option>
-                </select>
-              </label>
+                  {(
+                    [
+                      { value: "BY_MAJOR", label: "Major" },
+                      { value: "WHOLE", label: "The Whole" },
+                    ] as const
+                  ).map((option) => {
+                    const isActive = mode === option.value;
+                    const isDisabled = selectedEventModeLocked || selectedEventIsImmutable;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={isActive}
+                        disabled={isDisabled}
+                        tabIndex={isActive ? 0 : -1}
+                        className={`em-mode-option${isActive ? " is-active" : ""}`}
+                        onClick={() => {
+                          if (isDisabled) return;
+                          setMode(option.value);
+                          setEditorError("");
+                          if (option.value === "WHOLE" && wholeRows.length === 0) {
+                            setWholeRows([makeWholeRow(activeMajors[0]?.id ?? "")]);
+                          }
+                        }}
+                      >
+                        {isActive && (
+                          <motion.span
+                            layoutId="event-mode-switch-pill"
+                            className="em-mode-pill"
+                            transition={{ duration: 0.22, ease: smoothEase }}
+                          />
+                        )}
+                        <span className="em-mode-option-content">
+                          <strong>{option.label}</strong>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
               <label>
                 Event Name
@@ -1458,6 +1591,68 @@ function UnifiedElectionContent({
                   onChange={(e) => setTitle(e.currentTarget.value)}
                 />
               </label>
+
+              {mode === "BY_MAJOR" && (
+                <div style={{ display: "grid", gap: 6 }}>
+                  <span className="em-field-label">Titles</span>
+                  <div className="st-grid-2">
+                    <label>
+                      <span className="st-sub-label">Title 1</span>
+                      <input
+                        type="text"
+                        required
+                        maxLength={100}
+                        disabled={selectedEventIsImmutable}
+                        placeholder="e.g. King"
+                        value={kingTitle}
+                        onChange={(e) => setKingTitle(e.currentTarget.value)}
+                      />
+                    </label>
+                    <label>
+                      <span className="st-sub-label">
+                        Title 2{" "}
+                        <small style={{ fontWeight: 400, color: "#5f6e84" }}>(optional)</small>
+                      </span>
+                      <input
+                        type="text"
+                        maxLength={100}
+                        disabled={selectedEventIsImmutable}
+                        placeholder="e.g. Queen"
+                        value={queenTitle}
+                        onChange={(e) => setQueenTitle(e.currentTarget.value)}
+                      />
+                    </label>
+                  </div>
+                  <p className="em-field-hint">
+                    Used in live results titles.
+                  </p>
+                </div>
+              )}
+
+              {mode === "BY_MAJOR" && (
+                <label>
+                  <span>
+                    Staff Voting Department{" "}
+                    <small style={{ fontWeight: 400, color: "#5f6e84" }}>(optional)</small>
+                  </span>
+                  <CustomSelect
+                    aria-label="Staff Voting Department"
+                    disabled={selectedEventIsImmutable}
+                    value={staffDepartment}
+                    onChange={(nextDept) => setStaffDepartment(nextDept)}
+                    options={[
+                      { value: "", label: "None (Students only)" },
+                      ...staffDepartmentOptions.map((dept) => ({
+                        value: dept,
+                        label: dept,
+                      })),
+                    ]}
+                  />
+                  <span className="em-field-hint">
+                    Staff from the selected department can also vote in this major event.
+                  </span>
+                </label>
+              )}
 
               {mode === "BY_MAJOR" ? (
                 <div className="em-csv-box">
@@ -1557,28 +1752,25 @@ function UnifiedElectionContent({
                             </button>
                           )}
                         </div>
-                        <select
+                        <CustomSelect
                           aria-label={`Major for row ${idx + 1}`}
-                          required
                           disabled={selectedEventRosterLocked}
+                          placeholder="Select major…"
                           value={row.majorId}
-                          onChange={(e) =>
-                            updateWholeRow(row.key, { majorId: e.currentTarget.value })
+                          onChange={(nextMajorId) =>
+                            updateWholeRow(row.key, { majorId: nextMajorId })
                           }
-                        >
-                          <option value="">Select major…</option>
-                          {activeMajors.map((m) => (
-                            <option
-                              key={m.id}
-                              value={m.id}
-                              disabled={wholeRows.some(
+                          options={[
+                            { value: "", label: "Select major…" },
+                            ...activeMajors.map((m) => ({
+                              value: m.id,
+                              label: `${m.code} — ${m.name}`,
+                              disabled: wholeRows.some(
                                 (o) => o.key !== row.key && o.majorId === m.id,
-                              )}
-                            >
-                              {m.code} — {m.name}
-                            </option>
-                          ))}
-                        </select>
+                              ),
+                            })),
+                          ]}
+                        />
                         <div className="em-pair-grid">
                           <input
                             required
