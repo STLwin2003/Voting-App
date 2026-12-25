@@ -48,13 +48,12 @@
   height: 100vh;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  padding: 24px;
+  padding: 24px 20px;
   background: var(--st-primary);
   color: var(--st-on-primary);
   overflow-y: auto;
 }
-.cc-sidebar-top { display: flex; flex-direction: column; gap: 32px; }
+.cc-sidebar-top { display: flex; flex-direction: column; gap: 28px; }
 .cc-sidebar-brand { display: flex; align-items: center; gap: 12px; color: var(--st-on-primary); }
 .cc-brand-seal, .cc-avatar { display: grid; place-items: center; flex: none; border-radius: 9999px; }
 .cc-brand-seal {
@@ -79,13 +78,36 @@
   font-weight: 400;
   color: var(--st-outline-strong);
 }
-.cc-sidebar nav { display: flex; flex-direction: column; gap: 4px; }
+.cc-sidebar nav.cc-nav-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.cc-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cc-nav-group-label {
+  padding: 0 12px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #64748b;
+  user-select: none;
+}
+.cc-nav-group-links {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
 .cc-sidebar nav a {
   position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 48px;
+  min-height: 44px;
   padding: 0 12px;
   border-radius: 12px;
   font-size: 13px;
@@ -142,16 +164,6 @@
   font-size: 12px !important;
   font-weight: 500 !important;
 }
-
-.cc-sidebar-footer {
-  padding-top: 16px;
-  border-top: 1px solid rgba(255, 255, 255, 0.15);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.cc-sidebar-footer strong { color: var(--st-gold); font-size: 12px; font-weight: 600; }
-.cc-sidebar-footer small { color: var(--st-outline-strong); font-size: 12px; }
 
 /* Sticky Top Header Bar */
 .cc-admin-workspace { min-width: 0; display: flex; flex-direction: column; }
@@ -718,8 +730,7 @@
   .cc-admin-workspace { display: contents; }
   .cc-sidebar { display: none; position: relative; height: auto; padding: 16px; order: 1; }
   .cc-sidebar.is-open { display: flex; }
-  .cc-sidebar-top { gap: 16px; }
-  .cc-sidebar-footer { display: none; }
+  .cc-sidebar-top { gap: 18px; }
   .cc-menu-toggle {
     display: inline-flex;
     align-items: center;
