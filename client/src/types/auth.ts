@@ -1,3 +1,5 @@
+import type { MajorBadgeStyle } from "../lib/major-badge";
+
 export type UserRole = "STUDENT" | "STAFF" | "ADMIN" | "SUPER_ADMIN";
 export type AdminPermission = "READ" | "READ_WRITE";
 export type PublicUserRole = UserRole;
@@ -24,5 +26,5 @@ export interface MajorOption {
   id: string;
   name: string;
   code: string;
-  badgeStyle?: "gold" | "navy" | "emerald";
+  badgeStyle?: MajorBadgeStyle;
 }

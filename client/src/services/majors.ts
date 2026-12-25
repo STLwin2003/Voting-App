@@ -1,4 +1,5 @@
 import { config } from "../lib/config";
+import { ALL_MAJOR_BADGE_STYLES } from "../lib/major-badge";
 import { authorizedFetch, getAccessToken } from "./auth";
 import type {
   MajorBadgeStyle,
@@ -30,9 +31,7 @@ function isMajor(value: unknown): value is ManagedMajor {
     typeof value.code === "string" &&
     typeof value.isActive === "boolean" &&
     (value.badgeStyle === undefined ||
-      value.badgeStyle === "gold" ||
-      value.badgeStyle === "navy" ||
-      value.badgeStyle === "emerald") &&
+      (typeof value.badgeStyle === "string" && ALL_MAJOR_BADGE_STYLES.has(value.badgeStyle))) &&
     (value.registeredVoters === undefined || typeof value.registeredVoters === "number") &&
     (value.kingCandidate === undefined || isCandidateSummary(value.kingCandidate)) &&
     (value.queenCandidate === undefined || isCandidateSummary(value.queenCandidate)) &&

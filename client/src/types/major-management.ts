@@ -1,4 +1,5 @@
-export type MajorBadgeStyle = "gold" | "navy" | "emerald";
+export type { MajorBadgeColor, MajorBadgeStyle } from "../lib/major-badge";
+import type { MajorBadgeStyle } from "../lib/major-badge";
 
 export interface MajorCandidateInput {
   name: string;

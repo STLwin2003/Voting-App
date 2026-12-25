@@ -795,7 +795,7 @@ describe("major, election, and user controller audit fixes", () => {
       _id: newSessOid,
     } as never);
     vi.spyOn(VotingEventModel, "findByIdAndUpdate").mockReturnValue(
-      leanResult({ _id: eventOid, currentRound: 2 }) as never,
+      leanResult({ _id: eventOid, currentRound: 2, defaultDurationSeconds: 600 }) as never,
     );
     vi.spyOn(ActivityLogModel, "create").mockResolvedValue({} as never);
 
@@ -810,6 +810,7 @@ describe("major, election, and user controller audit fixes", () => {
     expect(sessCreateSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         name: "test Session (Round 3)",
+        durationSeconds: 600,
         status: "READY",
       }),
     );

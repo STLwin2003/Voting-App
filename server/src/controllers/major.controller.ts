@@ -32,7 +32,9 @@ const majorCreateSchema = z
   .object({
     name: z.string().trim().min(1).max(255),
     code: z.string().trim().min(1).max(50),
-    badgeStyle: z.enum(["gold", "navy", "emerald"]).optional(),
+    badgeStyle: z
+      .enum(["green", "blue", "white", "yellow", "black", "gold", "navy", "emerald"])
+      .optional(),
     kingCandidate: majorCandidateSchema.nullable().optional(),
     queenCandidate: majorCandidateSchema.nullable().optional(),
   })
@@ -85,18 +87,25 @@ function serializeMajor(
 }
 
 async function assertBibAvailable(
+  majorId: mongoose.Types.ObjectId,
+  category: "KING" | "QUEEN",
   bibNumber: string,
   excludeContestantId: mongoose.Types.ObjectId | undefined,
   categoryLabel: "King" | "Queen",
 ) {
   const existing = await ContestantModel.findOne({
+    majorId,
+    category,
     bibNumber,
     ...(excludeContestantId ? { _id: { $ne: excludeContestantId } } : {}),
   })
     .select({ _id: 1 })
     .lean();
   if (existing) {
-    throw new HttpError(409, `${categoryLabel} badge number #${bibNumber} is already in use`);
+    throw new HttpError(
+      409,
+      `${categoryLabel} badge number #${bibNumber} is already in use for this major`,
+    );
   }
 }
 
@@ -206,21 +215,15 @@ export const createMajor: RequestHandler = async (req, res) => {
     ? { name: parsed.data.queenCandidate.name.trim(), bibNumber: normalizeBib(parsed.data.queenCandidate.bibNumber) }
     : null;
 
-  if (kingInput && queenInput && kingInput.bibNumber === queenInput.bibNumber) {
-    throw new HttpError(409, "King and Queen badge numbers must be different");
-  }
-
   const existingCode = await MajorModel.exists({ code: normalizedCode });
   if (existingCode) throw new HttpError(409, "Major code already exists");
-  if (kingInput) await assertBibAvailable(kingInput.bibNumber, undefined, "King");
-  if (queenInput) await assertBibAvailable(queenInput.bibNumber, undefined, "Queen");
 
   let major: IMajor;
   try {
     const doc = await MajorModel.create({
       name: parsed.data.name,
       code: normalizedCode,
-      badgeStyle: parsed.data.badgeStyle ?? "gold",
+      badgeStyle: parsed.data.badgeStyle ?? "green",
       isActive: true,
     });
     major = doc.toObject() as IMajor;
@@ -327,16 +330,12 @@ export const updateMajor: RequestHandler = async (req, res) => {
             bibNumber: normalizeBib(parsed.data.queenCandidate.bibNumber),
           };
 
-  const finalKingBib =
-    kingInput === undefined ? (existingKing?.bibNumber ?? null) : (kingInput?.bibNumber ?? null);
-  const finalQueenBib =
-    queenInput === undefined ? (existingQueen?.bibNumber ?? null) : (queenInput?.bibNumber ?? null);
-  if (finalKingBib && finalQueenBib && finalKingBib === finalQueenBib) {
-    throw new HttpError(409, "King and Queen badge numbers must be different");
+  if (kingInput) {
+    await assertBibAvailable(major._id, "KING", kingInput.bibNumber, existingKing?._id, "King");
   }
-
-  if (kingInput) await assertBibAvailable(kingInput.bibNumber, existingKing?._id, "King");
-  if (queenInput) await assertBibAvailable(queenInput.bibNumber, existingQueen?._id, "Queen");
+  if (queenInput) {
+    await assertBibAvailable(major._id, "QUEEN", queenInput.bibNumber, existingQueen?._id, "Queen");
+  }
   if (kingInput === null && existingKing) await assertCandidateCanBeCleared(existingKing._id, "King");
   if (queenInput === null && existingQueen) await assertCandidateCanBeCleared(existingQueen._id, "Queen");
 
